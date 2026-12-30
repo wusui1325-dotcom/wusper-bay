@@ -7,8 +7,9 @@ import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 
 import { TextureLibrary, TimeOfDay } from './world/TextureLibrary';
-import { WorldMap } from './world/WorldMap';
-import { CityBuilder } from './world/CityBuilder';
+import { RoadNetwork } from './world/RoadNetwork';
+import { PeninsulaBuilder } from './world/PeninsulaBuilder';
+import { HeroArchitecture } from './world/HeroArchitecture';
 import { BayWater } from './world/BayWater';
 import { TrafficSystem } from './world/TrafficSystem';
 import { CarController } from './vehicle/CarController';
@@ -39,7 +40,6 @@ const LIGHTING_PRESETS: LightingPreset[] = [
   {
     id: 'afternoon',
     label: '午後',
-    // Real California late afternoon golden sun from WSW (~24 deg elevation)
     sunDir: new THREE.Vector3(-0.74, 0.42, 0.52).normalize(),
     sunColor: 0xffe4be,
     sunIntensity: 3.15,
@@ -47,7 +47,7 @@ const LIGHTING_PRESETS: LightingPreset[] = [
     hemiGround: 0x5c5347,
     hemiIntensity: 0.92,
     fogColor: 0xc2ccd4,
-    fogDensity: 0.00052,
+    fogDensity: 0.00050,
     exposure: 1.04,
     envIntensity: 1.05,
     waterDeep: 0x162d38,
@@ -57,7 +57,6 @@ const LIGHTING_PRESETS: LightingPreset[] = [
   {
     id: 'midday',
     label: '正午',
-    // Crisp high-altitude Pacific coastal noon sunlight
     sunDir: new THREE.Vector3(-0.34, 0.88, 0.33).normalize(),
     sunColor: 0xfffaf2,
     sunIntensity: 3.4,
@@ -65,7 +64,7 @@ const LIGHTING_PRESETS: LightingPreset[] = [
     hemiGround: 0x67635c,
     hemiIntensity: 1.05,
     fogColor: 0xc9d7e3,
-    fogDensity: 0.00044,
+    fogDensity: 0.00042,
     exposure: 1.0,
     envIntensity: 1.12,
     waterDeep: 0x153344,
@@ -75,7 +74,6 @@ const LIGHTING_PRESETS: LightingPreset[] = [
   {
     id: 'dusk',
     label: '暮色',
-    // Natural blue-hour coastal twilight (authentic real-world slate-indigo & warm low amber, zero neon!)
     sunDir: new THREE.Vector3(-0.88, 0.12, 0.45).normalize(),
     sunColor: 0xe89c68,
     sunIntensity: 1.25,
@@ -83,7 +81,7 @@ const LIGHTING_PRESETS: LightingPreset[] = [
     hemiGround: 0x25282e,
     hemiIntensity: 0.72,
     fogColor: 0x455264,
-    fogDensity: 0.00068,
+    fogDensity: 0.00066,
     exposure: 0.98,
     envIntensity: 0.75,
     waterDeep: 0x0d1a26,
@@ -92,11 +90,11 @@ const LIGHTING_PRESETS: LightingPreset[] = [
   },
 ];
 
-// Subtle real-world DSLR photographic contrast & natural optical vignette shader
+// Subtle real-world photographic contrast & natural optical vignette shader
 const FilmGradeShader = {
   uniforms: {
     tDiffuse: { value: null },
-    uVignette: { value: 0.26 },
+    uVignette: { value: 0.24 },
     uContrast: { value: 1.05 },
     uSaturation: { value: 0.96 },
   },
@@ -117,20 +115,13 @@ const FilmGradeShader = {
     void main() {
       vec4 tex = texture2D(tDiffuse, vUv);
       vec3 c = tex.rgb;
-
-      // Subtle natural photographic saturation restraint (prevents toy-like over-saturation)
       float luma = dot(c, vec3(0.2126, 0.7152, 0.0722));
       c = mix(vec3(luma), c, uSaturation);
-
-      // Gentle S-curve midtone contrast
       c = (c - 0.5) * uContrast + 0.5;
       c = max(c, 0.0);
-
-      // Subtle real-world camera lens edge vignette
       vec2 d = (vUv - 0.5) * vec2(1.12, 1.0);
       float vig = 1.0 - dot(d, d) * uVignette;
-      c *= clamp(vig, 0.72, 1.0);
-
+      c *= clamp(vig, 0.74, 1.0);
       gl_FragColor = vec4(c, tex.a);
     }
   `,
@@ -149,7 +140,6 @@ async function bootstrap() {
     loadingStatus.textContent = text;
   };
 
-  // High-fidelity WebGL2 Renderer (no low-end compromises!)
   const renderer = new THREE.WebGLRenderer({
     canvas,
     antialias: true,
@@ -169,14 +159,13 @@ async function bootstrap() {
   const fog = new THREE.FogExp2(LIGHTING_PRESETS[0].fogColor, LIGHTING_PRESETS[0].fogDensity);
   scene.fog = fog;
 
-  // Lighting rig: Crisp high-density dynamic Sun shadow + Natural Hemisphere Sky/Ground bounce
   const sunLight = new THREE.DirectionalLight(LIGHTING_PRESETS[0].sunColor, LIGHTING_PRESETS[0].sunIntensity);
   sunLight.castShadow = true;
   const shadowRes = 2048;
   sunLight.shadow.mapSize.set(shadowRes, shadowRes);
   sunLight.shadow.camera.near = 10;
   sunLight.shadow.camera.far = 480;
-  const shadowSpan = 92;
+  const shadowSpan = 96;
   sunLight.shadow.camera.left = -shadowSpan;
   sunLight.shadow.camera.right = shadowSpan;
   sunLight.shadow.camera.top = shadowSpan;
@@ -193,17 +182,15 @@ async function bootstrap() {
   );
   scene.add(hemiLight);
 
-  // Camera & Post-processing pipeline
   const cameraRig = new CameraRig(window.innerWidth / window.innerHeight);
   const composer = new EffectComposer(renderer);
   composer.setPixelRatio(dpr);
   composer.setSize(window.innerWidth, window.innerHeight);
 
   const renderPass = new RenderPass(scene, cameraRig.camera);
-  // Subtle real-world specular bloom ONLY for true high-luminance sun glints & brake lights (NEVER neon!)
   const bloomPass = new UnrealBloomPass(
     new THREE.Vector2(window.innerWidth, window.innerHeight),
-    0.16,
+    0.15,
     0.35,
     0.94
   );
@@ -218,14 +205,18 @@ async function bootstrap() {
   // 1) Load AI-generated PBR Textures & Coastal Sky IBL Panoramas
   const texLib = new TextureLibrary(renderer);
   await texLib.loadAll((ratio, label) => {
-    setProgress(ratio * 0.52, label);
+    setProgress(ratio * 0.48, label);
   });
 
-  // 2) Build San Francisco Bayfront Open World
-  setProgress(0.56, '正在建構舊金山濱海城市建築群與跨灣懸索大橋...');
-  const worldMap = new WorldMap();
-  const cityBuilder = new CityBuilder(texLib, worldMap);
-  scene.add(cityBuilder.build());
+  // 2) Build Handcrafted Coastal Peninsula, Spline Roads, Tunnel, Cable-Stayed Bridge & Sculpted 3D Landmarks
+  setProgress(0.54, '正在雕琢海岸半島地形、斜張大橋與穿山隧道...');
+  const roadNet = new RoadNetwork();
+  const peninsula = new PeninsulaBuilder(texLib, roadNet);
+  scene.add(peninsula.build());
+
+  setProgress(0.62, '正在建構手工精修立體建築地標與遊艇碼頭...');
+  const heroArch = new HeroArchitecture(texLib, roadNet);
+  scene.add(heroArch.buildAll());
 
   const bayWater = new BayWater(
     texLib.skyTextures.afternoon,
@@ -235,18 +226,17 @@ async function bootstrap() {
   );
   scene.add(bayWater.mesh);
 
-  const traffic = new TrafficSystem();
+  const traffic = new TrafficSystem(roadNet);
   scene.add(traffic.root);
 
-  // 3) Load High-Precision Tesla Model 3 Highland GLB (1.55M triangles!)
+  // 3) Load High-Precision Tesla Model 3 Highland GLB with Pacejka Rigid-Body Physics
   const audio = new CarAudio();
-  const car = new CarController(scene, worldMap, audio);
-  setProgress(0.65, '正在解碼高精度 Tesla Model 3 車模...');
+  const car = new CarController(scene, roadNet, audio);
+  setProgress(0.68, '正在解碼高精度 Tesla Model 3 車模...');
   await car.loadModel((pct) => {
-    setProgress(0.65 + pct * 0.32, '正在解碼高精度 Tesla Model 3 車模...');
+    setProgress(0.68 + pct * 0.29, '正在解碼高精度 Tesla Model 3 車模...');
   });
 
-  // Apply initial realistic Golden Afternoon atmosphere
   let timeIndex = 0;
   const applyLighting = (idx: number) => {
     timeIndex = ((idx % LIGHTING_PRESETS.length) + LIGHTING_PRESETS.length) % LIGHTING_PRESETS.length;
@@ -274,14 +264,14 @@ async function bootstrap() {
       p.waterDeep,
       p.waterShallow
     );
-    cityBuilder.setDuskLights(p.isDusk);
+    peninsula.setDuskLights(p.isDusk);
+    heroArch.setDuskState(p.isDusk);
     car.setHeadlights(p.isDusk);
     document.getElementById('lbl-time')!.textContent = p.label;
     document.getElementById('btn-lights')!.classList.toggle('active', car.headlightsOn);
   };
   applyLighting(0);
 
-  // UI Elements
   const speedValEl = document.getElementById('speed-val')!;
   const gearValEl = document.getElementById('gear-val')!;
   const powerFillEl = document.getElementById('power-bar-fill')!;
@@ -296,9 +286,8 @@ async function bootstrap() {
   const btnAudio = document.getElementById('btn-audio')!;
   const lblAudio = document.getElementById('lbl-audio')!;
 
-  const minimap = new Minimap();
+  const minimap = new Minimap(roadNet);
 
-  // Bind Mobile Multi-Touch + Keyboard Controls
   const controls = new Controls(canvas, {
     onUserGesture: () => audio.init(),
     onCycleCamera: () => {
@@ -333,8 +322,7 @@ async function bootstrap() {
     onOrbitEnd: () => cameraRig.endOrbitDrag(),
   });
 
-  // Ready state
-  setProgress(1.0, '就緒 — 歡迎來到舊金山灣區');
+  setProgress(1.0, '就緒 — 歡迎來到舊金山海岸半島');
   startBtn.classList.remove('hidden');
 
   let started = false;
@@ -348,7 +336,6 @@ async function bootstrap() {
   };
   startBtn.addEventListener('click', enterGame);
 
-  // Resize handler (handles mobile orientation flips cleanly!)
   const handleResize = () => {
     const w = window.innerWidth;
     const h = window.innerHeight;
@@ -363,7 +350,6 @@ async function bootstrap() {
   window.addEventListener('resize', handleResize);
   window.addEventListener('orientationchange', () => setTimeout(handleResize, 120));
 
-  // Main Animation Loop
   let lastTime = performance.now();
   let fpsAccum = 0;
   let fpsFrames = 0;
@@ -380,7 +366,6 @@ async function bootstrap() {
     bayWater.update(dt);
     cameraRig.update(dt, car);
 
-    // Keep crisp shadow frustum centered around the player car (snapped to texels to avoid shadow shimmer!)
     const preset = LIGHTING_PRESETS[timeIndex];
     const texelSize = (shadowSpan * 2) / shadowRes;
     const snapX = Math.round(car.position.x / texelSize) * texelSize;
@@ -394,13 +379,13 @@ async function bootstrap() {
 
     composer.render();
 
-    // Update Telemetry & District HUD
     if (started) {
       speedValEl.textContent = Math.round(car.speedKmh).toString();
       gearValEl.textContent = car.gear;
-      elevValEl.textContent = `${Math.max(0, Math.round(car.position.y))} m`;
+      // Show live real-time lateral G-force & elevation!
+      const latG = Math.abs(car.lateralG);
+      elevValEl.textContent = latG > 0.12 ? `${latG.toFixed(2)} G` : `${Math.max(0, Math.round(car.position.y))} m`;
 
-      // Tesla-style bidirectional power / regen bar
       const pwr = car.powerOutput;
       if (pwr >= 0) {
         powerFillEl.classList.remove('regen');
@@ -415,7 +400,7 @@ async function bootstrap() {
 
       minimapTick++;
       if (minimapTick % 2 === 0) {
-        const distInfo = worldMap.getDistrictAt(car.position.x, car.position.z);
+        const distInfo = roadNet.getDistrictAt(car.position.x, car.position.z);
         districtEnEl.textContent = distInfo.en;
         districtZhEl.textContent = distInfo.zh;
         minimap.render(car.position.x, car.position.z, car.heading, traffic.cars);

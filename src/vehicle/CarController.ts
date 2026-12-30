@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
-import { WorldMap } from '../world/WorldMap';
+import { RoadNetwork, SurfaceKind } from '../world/RoadNetwork';
 import { CarAudio } from '../audio/CarAudio';
 
 export interface DrivingInput {
@@ -36,33 +36,72 @@ interface SmokePuff {
   maxAge: number;
 }
 
+// Physical constants of Tesla Model 3 Performance (Highland)
+const CAR_MASS = 1850;           // kg
+const YAW_INERTIA = 3250;        // kg*m^2
+const GRAVITY = 9.81;            // m/s^2
+const LF = 1.44;                 // CG to front axle (m)
+const LR = 1.435;                // CG to rear axle (m)
+const WHEELBASE = LF + LR;       // 2.875 m
+const CG_HEIGHT = 0.48;          // low EV battery pack CG (m)
+const WHEEL_RADIUS = 0.337;      // m
+const AERO_DRAG_COEFF = 0.32;    // 0.5 * rho * Cd * A
+const DOWNFORCE_COEFF = 0.14;    // subtle high-speed aero stability
+
+const SURFACE_MU: Record<SurfaceKind, number> = {
+  asphalt: 1.04,
+  concrete: 0.98,
+  cobble: 0.88,
+  dirt: 0.56,
+};
+
+/**
+ * Pacejka-inspired Magic Formula lateral tire curve:
+ * Realistic progressive bite up to ~8.5 deg slip angle, smooth saturation & slight drop-off past limit (real understeer/oversteer!)
+ */
+function pacejkaLateral(slipAngleRad: number, normalLoadN: number, mu: number, stiffnessB: number): number {
+  const C = 1.42;
+  const D = mu * normalLoadN;
+  const E = 0.35;
+  const bx = stiffnessB * slipAngleRad;
+  const inner = bx - E * (bx - Math.atan(bx));
+  return -D * Math.sin(C * Math.atan(inner));
+}
+
 export class CarController {
   public root = new THREE.Group();
   public bodyPivot = new THREE.Group();
 
-  // Dynamic kinematic state
-  public position = new THREE.Vector3(220, 0, 220);
+  // Newtonian Rigid-Body State (world space!)
+  public position = new THREE.Vector3(224, 0.8, 210);
   public velocity = new THREE.Vector3();
-  public heading = Math.PI; // Facing North (-Z) along The Embarcadero towards Ferry Building & skyline!
+  public heading = Math.PI; // Facing North (-Z) along the curved Yacht Harbor Promenade!
+  public yawRate = 0;       // rad/s (angular velocity around +Y)
+
+  // Live Telemetry
   public speedKmh = 0;
-  public forwardSpeed = 0; // m/s
-  public lateralSpeed = 0; // m/s
-  public steerAngle = 0;
-  public gear: 'D' | 'R' | 'P' = 'D';
-  public powerOutput = 0; // -1 (regen/brake) to +1 (full EV acceleration)
+  public forwardSpeed = 0;
+  public lateralSpeed = 0;
+  public steerAngle = 0;    // actual front wheel steering angle (rad)
+  public gear: 'D' | 'R' | 'P' = 'P';
+  public powerOutput = 0;
   public tireSlip = 0;
+  public lateralG = 0;
+  public longG = 0;
   public headlightsOn = false;
   public paintIndex = 0;
 
-  // Suspension & chassis visual pitch/roll
+  // Suspension & Chassis Pitch / Roll Dynamics
   private chassisPitch = 0;
   private chassisRoll = 0;
   private surfacePitch = 0;
   private surfaceRoll = 0;
   private wheelSpinAngle = 0;
+  private smoothedLongAccel = 0;
+  private smoothedLatAccel = 0;
   private impactCooldown = 0;
 
-  // Bound GLB parts
+  // Bound GLB Nodes
   private wheelPivots: { fl?: THREE.Group; fr?: THREE.Group } = {};
   private wheelMeshes: { fl?: THREE.Object3D; fr?: THREE.Object3D; rl?: THREE.Object3D; rr?: THREE.Object3D } = {};
   private steeringWheel: THREE.Object3D | null = null;
@@ -72,11 +111,11 @@ export class CarController {
   private reverseMaterials: THREE.MeshStandardMaterial[] = [];
   private headLedMaterials: THREE.MeshStandardMaterial[] = [];
 
-  // Real SpotLight Headlamps
+  // Headlamps
   private headLightL: THREE.SpotLight;
   private headLightR: THREE.SpotLight;
 
-  // Tire skidmarks & tire dust particles
+  // Tire Skidmarks & Smoke Pool
   private skidRoot = new THREE.Group();
   private skidMeshes: THREE.Mesh[] = [];
   private skidGeom = new THREE.PlaneGeometry(0.28, 0.95);
@@ -94,18 +133,18 @@ export class CarController {
   private smokePuffs: SmokePuff[] = [];
   private smokeGeom = new THREE.IcosahedronGeometry(0.32, 1);
   private smokeMat = new THREE.MeshLambertMaterial({
-    color: 0xc8cbd0,
+    color: 0xc9ccd0,
     transparent: true,
     opacity: 0.28,
     depthWrite: false,
   });
   private smokeTimer = 0;
 
-  private worldMap: WorldMap;
+  private roadNet: RoadNetwork;
   private audio: CarAudio;
 
-  constructor(scene: THREE.Scene, worldMap: WorldMap, audio: CarAudio) {
-    this.worldMap = worldMap;
+  constructor(scene: THREE.Scene, roadNet: RoadNetwork, audio: CarAudio) {
+    this.roadNet = roadNet;
     this.audio = audio;
 
     this.root.add(this.bodyPivot);
@@ -114,26 +153,25 @@ export class CarController {
     this.skidGeom.rotateX(-Math.PI / 2);
     scene.add(this.skidRoot);
 
-    // Pre-allocate skidmark pool (260 segments for smooth continuous drift trails!)
-    for (let i = 0; i < 260; i++) {
+    for (let i = 0; i < 280; i++) {
       const m = new THREE.Mesh(this.skidGeom, this.skidMat);
       m.visible = false;
       this.skidRoot.add(m);
       this.skidMeshes.push(m);
     }
 
-    // Real automotive warm-white LED SpotLights for headlights
-    this.headLightL = new THREE.SpotLight(0xf6f8ff, 0, 95, Math.PI * 0.24, 0.55, 1.4);
+    // Authentic Warm-White LED SpotLights
+    this.headLightL = new THREE.SpotLight(0xf6f8ff, 0, 105, Math.PI * 0.24, 0.55, 1.35);
     this.headLightL.position.set(0.65, 0.68, 2.25);
     const targetL = new THREE.Object3D();
-    targetL.position.set(0.45, 0.2, 24);
+    targetL.position.set(0.45, 0.15, 26);
     this.bodyPivot.add(this.headLightL, targetL);
     this.headLightL.target = targetL;
 
-    this.headLightR = new THREE.SpotLight(0xf6f8ff, 0, 95, Math.PI * 0.24, 0.55, 1.4);
+    this.headLightR = new THREE.SpotLight(0xf6f8ff, 0, 105, Math.PI * 0.24, 0.55, 1.35);
     this.headLightR.position.set(-0.65, 0.68, 2.25);
     const targetR = new THREE.Object3D();
-    targetR.position.set(-0.45, 0.2, 24);
+    targetR.position.set(-0.45, 0.15, 26);
     this.bodyPivot.add(this.headLightR, targetR);
     this.headLightR.target = targetR;
 
@@ -159,9 +197,6 @@ export class CarController {
 
     const model = gltf.scene;
     const seenMats = new Set<THREE.Material>();
-
-    // Exterior silhouette keywords that actually contribute to the sun shadow silhouette
-    // (skipping 550+ interior stitching/speaker/seat/bolt meshes saves ~75% shadow pass cost with zero visual loss!)
     const shadowCasterKeys = [
       'pearl_body',
       'door_skin',
@@ -178,8 +213,7 @@ export class CarController {
       if ((obj as THREE.Mesh).isMesh) {
         const mesh = obj as THREE.Mesh;
         const nm = mesh.name.toLowerCase();
-        const castsExteriorShadow = shadowCasterKeys.some((k) => nm.includes(k));
-        mesh.castShadow = castsExteriorShadow;
+        mesh.castShadow = shadowCasterKeys.some((k) => nm.includes(k));
         mesh.receiveShadow = true;
 
         const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
@@ -189,7 +223,6 @@ export class CarController {
           const sm = m as THREE.MeshPhysicalMaterial;
           const mName = (sm.name || '').toLowerCase();
 
-          // Calibrate photorealistic automotive PBR reflections & clearcoat!
           if (mName === 'paint') {
             sm.clearcoat = 1.0;
             sm.clearcoatRoughness = 0.04;
@@ -208,7 +241,6 @@ export class CarController {
           }
         }
 
-        // Capture reverse light meshes directly
         if (nm.includes('reverse_light')) {
           const rm = (Array.isArray(mesh.material) ? mesh.material[0] : mesh.material) as THREE.MeshStandardMaterial;
           if (rm) {
@@ -220,13 +252,13 @@ export class CarController {
       }
     });
 
-    // Grounded under-car soft Ambient Occlusion shadow plane (anchors vehicle tightly to asphalt!)
+    // Grounded soft under-car Contact AO shadow plane
     const aoCanvas = document.createElement('canvas');
     aoCanvas.width = 256;
     aoCanvas.height = 512;
     const actx = aoCanvas.getContext('2d')!;
-    const grad = actx.createRadialGradient(128, 256, 40, 128, 256, 124);
-    grad.addColorStop(0.0, 'rgba(8, 10, 14, 0.72)');
+    const grad = actx.createRadialGradient(128, 256, 38, 128, 256, 124);
+    grad.addColorStop(0.0, 'rgba(8, 10, 14, 0.74)');
     grad.addColorStop(0.62, 'rgba(10, 12, 16, 0.44)');
     grad.addColorStop(0.86, 'rgba(10, 12, 16, 0.14)');
     grad.addColorStop(1.0, 'rgba(10, 12, 16, 0.0)');
@@ -235,11 +267,10 @@ export class CarController {
     actx.fillStyle = grad;
     actx.fillRect(0, 0, 256, 256);
     actx.restore();
-    const aoTex = new THREE.CanvasTexture(aoCanvas);
     const aoPlane = new THREE.Mesh(
       new THREE.PlaneGeometry(2.38, 5.25),
       new THREE.MeshBasicMaterial({
-        map: aoTex,
+        map: new THREE.CanvasTexture(aoCanvas),
         transparent: true,
         depthWrite: false,
         polygonOffset: true,
@@ -247,10 +278,9 @@ export class CarController {
       })
     );
     aoPlane.rotation.x = -Math.PI / 2;
-    aoPlane.position.set(0, 0.022, 0.02);
+    aoPlane.position.set(0, 0.025, 0.02);
     this.root.add(aoPlane);
 
-    // Bind wheels & wrap front wheels in steering pivot groups so they steer around Y AND roll around X!
     const wFL = model.getObjectByName('Wheel_FL');
     const wFR = model.getObjectByName('Wheel_FR');
     const wRL = model.getObjectByName('Wheel_RL');
@@ -275,7 +305,6 @@ export class CarController {
     this.wheelMeshes.rl = wRL;
     this.wheelMeshes.rr = wRR;
 
-    // Bind cabin steering wheel for Cockpit view!
     const sw = model.getObjectByName('Steering_Wheel');
     if (sw) {
       this.steeringWheel = sw;
@@ -303,18 +332,20 @@ export class CarController {
 
   public setHeadlights(on: boolean): void {
     this.headlightsOn = on;
-    this.headLightL.intensity = on ? 65 : 0;
-    this.headLightR.intensity = on ? 65 : 0;
+    this.headLightL.intensity = on ? 72 : 0;
+    this.headLightR.intensity = on ? 72 : 0;
     for (const m of this.headLedMaterials) {
       m.emissiveIntensity = on ? 2.4 : 0.65;
     }
   }
 
   public reset(): void {
-    // Spawn on The Embarcadero right-hand northbound lane, facing the Ferry Building, SF Skyline, and Bay!
-    this.position.set(224.5, 0.01, 210);
+    // Spawn on Marina Yacht Promenade facing North toward the Yacht Club, Grand Hotel, Sail Tower & Cable-Stayed Bridge!
+    const p0 = this.roadNet.mainCircuit.points[0];
+    this.position.set(p0.pos.x + p0.right.x * 2.5, p0.pos.y + 0.02, p0.pos.z + p0.right.z * 2.5);
+    this.heading = Math.atan2(p0.tangent.x, p0.tangent.z);
     this.velocity.set(0, 0, 0);
-    this.heading = Math.PI; // -Z (North along waterfront!)
+    this.yawRate = 0;
     this.forwardSpeed = 0;
     this.lateralSpeed = 0;
     this.speedKmh = 0;
@@ -323,187 +354,293 @@ export class CarController {
     this.chassisRoll = 0;
     this.surfacePitch = 0;
     this.surfaceRoll = 0;
+    this.smoothedLongAccel = 0;
+    this.smoothedLatAccel = 0;
     this.syncTransforms();
   }
 
   public update(dt: number, input: DrivingInput, scene: THREE.Scene): void {
-    const clampedDt = Math.min(dt, 0.05);
-    if (this.impactCooldown > 0) this.impactCooldown -= clampedDt;
+    const frameDt = Math.min(dt, 0.05);
+    if (this.impactCooldown > 0) this.impactCooldown -= frameDt;
 
-    // Local forward (+Z in model space) & right (-X in model space, since model +X is driver-left!)
-    const fwdX = Math.sin(this.heading);
-    const fwdZ = Math.cos(this.heading);
-    const leftX = Math.cos(this.heading);
-    const leftZ = -Math.sin(this.heading);
+    // 4 substeps per frame (~240 Hz) for rock-solid stiff Pacejka tire stability at all speeds!
+    const substeps = 4;
+    const h = frameDt / substeps;
 
-    // Project current velocity into car local frame
-    let vFwd = this.velocity.x * fwdX + this.velocity.z * fwdZ;
-    let vLeft = this.velocity.x * leftX + this.velocity.z * leftZ;
-
-    // Speed-sensitive steering angle (sharper at low speed, rock-stable at 220 km/h)
-    const absSpd = Math.abs(vFwd);
-    const maxSteer = THREE.MathUtils.lerp(0.56, 0.16, Math.min(1, absSpd / 58));
-    // Note: input.steer = -1 (left) -> positive yaw (+left), +1 (right) -> negative yaw (-right)
-    const targetSteer = -input.steer * maxSteer;
-    const steerRate = input.steer === 0 ? 8.5 : 7.2;
-    this.steerAngle += (targetSteer - this.steerAngle) * Math.min(1, clampedDt * steerRate);
-
-    // Dual-Motor Tesla Model 3 Performance longitudinal dynamics
-    // Max speed ~255 km/h (70.8 m/s), 0-100 km/h in ~3.3s!
-    const maxForwardMs = 71.0;
-    const maxReverseMs = 19.5;
-    let longAccel = 0;
     let brakingVisual = false;
     let reversingVisual = false;
+    let maxSlipThisFrame = 0;
+    let lastLongAccel = 0;
+    let lastLatAccel = 0;
 
-    if (input.throttle > 0.02) {
-      // Strong instant EV torque tapering realistically at high speed
-      const speedRatio = Math.max(0, vFwd / maxForwardMs);
-      const torqueCurve = 1.0 - 0.68 * speedRatio * speedRatio;
-      longAccel += input.throttle * 12.6 * Math.max(0.15, torqueCurve);
-      this.powerOutput = input.throttle * Math.max(0.25, torqueCurve);
-    } else {
-      this.powerOutput = 0;
-    }
+    for (let step = 0; step < substeps; step++) {
+      const fwdX = Math.sin(this.heading);
+      const fwdZ = Math.cos(this.heading);
+      const leftX = Math.cos(this.heading);
+      const leftZ = -Math.sin(this.heading);
 
-    if (input.brake > 0.02) {
-      if (vFwd > 0.8) {
-        // Strong regenerative + friction braking
-        longAccel -= input.brake * 24.5;
-        brakingVisual = true;
-        this.powerOutput = -input.brake;
+      // Current body-frame velocities from true world-space momentum
+      const vLong = this.velocity.x * fwdX + this.velocity.z * fwdZ;
+      const vLat = this.velocity.x * leftX + this.velocity.z * leftZ;
+      const absVLong = Math.abs(vLong);
+
+      // Surface sample (height, hill/bridge slope normal, surface grip mu!)
+      const surf = this.roadNet.sampleSurface(this.position.x, this.position.z);
+      const baseMu = SURFACE_MU[surf.surface];
+
+      // 1) Realistic Speed-Sensitive Steering Rack (human steering wheel inertia — NEVER instant snap!)
+      // Parking speed (< 25 km/h): ~31 deg max lock; Highway (180+ km/h): ~7.5 deg precision authority
+      const speedKmhNow = absVLong * 3.6;
+      const speedT = Math.min(1, speedKmhNow / 195);
+      const maxSteerRad = THREE.MathUtils.lerp(0.54, 0.13, Math.pow(speedT, 0.72));
+      // input.steer = -1 (left) -> +delta; +1 (right) -> -delta
+      const targetSteer = -input.steer * maxSteerRad;
+      // Progressive steering rack rate (feels weighty and deliberate, faster self-centering caster!)
+      const isReturning = Math.abs(input.steer) < 0.05;
+      const rackRate = isReturning ? 5.2 + speedT * 3.8 : 3.2;
+      const maxDeltaStep = rackRate * h;
+      const steerErr = targetSteer - this.steerAngle;
+      this.steerAngle += THREE.MathUtils.clamp(steerErr, -maxDeltaStep, maxDeltaStep);
+
+      // 2) Longitudinal Drive & Braking Forces (Dual-Motor AWD EV!)
+      const maxFwdSpeed = 69.5; // ~250 km/h
+      const maxRevSpeed = 16.5; // ~60 km/h
+      let fDriveFront = 0;
+      let fDriveRear = 0;
+
+      if (input.throttle > 0.02) {
+        const sr = Math.max(0, vLong / maxFwdSpeed);
+        // Realistic EV torque curve: strong off-the-line launch tapering smoothly with speed
+        const peakForce = 15200 * (1 - 0.64 * sr * sr) * input.throttle;
+        // AWD Performance 40% front / 60% rear torque bias
+        fDriveFront += peakForce * 0.40;
+        fDriveRear += peakForce * 0.60;
+        this.powerOutput = input.throttle * Math.max(0.22, 1 - 0.55 * sr * sr);
       } else {
-        // Reverse gear!
-        const revRatio = Math.max(0, -vFwd / maxReverseMs);
-        longAccel -= input.brake * 8.2 * (1 - revRatio * 0.75);
-        reversingVisual = true;
-        this.powerOutput = input.brake * 0.35;
+        this.powerOutput = 0;
       }
-    }
 
-    if (input.handbrake) {
-      brakingVisual = true;
-      if (absSpd > 0.4) {
-        longAccel -= Math.sign(vFwd) * 11.0;
+      let fBrakeFront = 0;
+      let fBrakeRear = 0;
+      if (input.brake > 0.02) {
+        if (vLong > 0.6) {
+          // 65% front / 35% rear hydraulic + regen braking (shifts weight onto front tires!)
+          const totalBrake = 22500 * input.brake;
+          fBrakeFront = -totalBrake * 0.65;
+          fBrakeRear = -totalBrake * 0.35;
+          brakingVisual = true;
+          this.powerOutput = -input.brake;
+        } else {
+          // Smooth reverse drive
+          const rr = Math.max(0, -vLong / maxRevSpeed);
+          const revForce = -8200 * (1 - rr * 0.8) * input.brake;
+          fDriveFront += revForce * 0.4;
+          fDriveRear += revForce * 0.6;
+          reversingVisual = true;
+          this.powerOutput = input.brake * 0.3;
+        }
       }
+
+      if (input.handbrake) {
+        brakingVisual = true;
+        if (absVLong > 0.4) {
+          fBrakeRear -= Math.sign(vLong) * 9500;
+        }
+      }
+
+      // Natural regenerative one-pedal lift-off + rolling resistance + aerodynamic drag
+      const aeroDrag = -AERO_DRAG_COEFF * vLong * absVLong;
+      const rollRes = absVLong > 0.05 ? -Math.sign(vLong) * (320 + (input.throttle < 0.02 && input.brake < 0.02 ? 1250 : 0)) : 0;
+      if (input.throttle < 0.02 && input.brake < 0.02 && vLong > 0.8) {
+        this.powerOutput = -Math.min(0.28, vLong / 48);
+      }
+
+      // Gravity along road slope (real hill climb & bridge ramp gravity!)
+      const slopeFwd = surf.normal.x * fwdX + surf.normal.z * fwdZ;
+      const slopeLeft = surf.normal.x * leftX + surf.normal.z * leftZ;
+      const fGravLong = CAR_MASS * GRAVITY * slopeFwd;
+      const fGravLat = CAR_MASS * GRAVITY * slopeLeft;
+
+      // 3) Dynamic Normal Load Transfer (Front vs Rear Axle Weight!)
+      const downforce = DOWNFORCE_COEFF * vLong * vLong;
+      const totalWeight = CAR_MASS * GRAVITY + downforce;
+      const loadTransfer = (CAR_MASS * this.smoothedLongAccel * CG_HEIGHT) / WHEELBASE;
+      const fzFront = THREE.MathUtils.clamp(totalWeight * (LR / WHEELBASE) - loadTransfer, totalWeight * 0.25, totalWeight * 0.78);
+      const fzRear = THREE.MathUtils.clamp(totalWeight * (LF / WHEELBASE) + loadTransfer, totalWeight * 0.22, totalWeight * 0.75);
+
+      // 4) Real Slip Angles at Front & Rear Axles!
+      // Smooth low-speed denominator prevents numerical explosion near v = 0 while preserving exact physics above 2.5 m/s
+      const vLongSafe = Math.max(2.4, absVLong);
+      const dirSign = vLong >= -0.05 ? 1 : -1;
+
+      const vLatFront = vLat + this.yawRate * LF;
+      const vLatRear = vLat - this.yawRate * LR;
+
+      const alphaFront = Math.atan2(vLatFront, vLongSafe) - this.steerAngle * dirSign;
+      const alphaRear = Math.atan2(vLatRear, vLongSafe);
+
+      // Tire friction limits (handbrake breaks rear traction cleanly for real drift!)
+      const muFront = baseMu;
+      const muRear = input.handbrake ? baseMu * 0.40 : baseMu * 1.03; // slight natural rear stability bias
+
+      // Pacejka Magic Formula raw lateral tire forces
+      let fLatFront = pacejkaLateral(alphaFront, fzFront, muFront, 7.6);
+      let fLatRear = pacejkaLateral(alphaRear, fzRear, muRear, 8.3);
+
+      // 5) Tire Friction Circle (Combined Longitudinal + Lateral Force Limit!)
+      // If you brake hard OR floor throttle while cornering, tires realistically run out of lateral grip!
+      const clampFrictionCircle = (fx: number, fy: number, maxF: number): [number, number] => {
+        const mag = Math.hypot(fx, fy);
+        if (mag > maxF && mag > 1) {
+          const s = maxF / mag;
+          return [fx * s, fy * s];
+        }
+        return [fx, fy];
+      };
+
+      const [fxFront, fyFront] = clampFrictionCircle(fDriveFront + fBrakeFront, fLatFront, muFront * fzFront);
+      const [fxRear, fyRear] = clampFrictionCircle(fDriveRear + fBrakeRear, fLatRear, muRear * fzRear);
+
+      // 6) Sum Forces in Car Body Frame (including front tire angle projection -> real cornering induced drag!)
+      const cosD = Math.cos(this.steerAngle);
+      const sinD = Math.sin(this.steerAngle);
+
+      const fBodyLong = fxFront * cosD - fyFront * sinD + fxRear + aeroDrag + rollRes + fGravLong;
+      const fBodyLat = fxFront * sinD + fyFront * cosD + fyRear + fGravLat;
+
+      // Sum Yaw Torque around CG (with realistic tire self-aligning / scrub yaw damping)
+      const yawDamp = -this.yawRate * (absVLong < 2.0 ? 2400 : 480);
+      const tauYaw = (fxFront * sinD + fyFront * cosD) * LF - fyRear * LR + yawDamp;
+
+      // Linear & Angular Accelerations
+      const aLong = fBodyLong / CAR_MASS;
+      const aLat = fBodyLat / CAR_MASS;
+      const alphaYaw = tauYaw / YAW_INERTIA;
+
+      // Integrate World Velocity & Yaw Rate (TRUE NEWTONIAN MOMENTUM!)
+      const worldAx = fwdX * aLong + leftX * aLat;
+      const worldAz = fwdZ * aLong + leftZ * aLat;
+
+      this.velocity.x += worldAx * h;
+      this.velocity.z += worldAz * h;
+      this.yawRate += alphaYaw * h;
+
+      // Low-speed parking static friction stop (eliminates micro-creep when parked!)
+      const newSpeed = Math.hypot(this.velocity.x, this.velocity.z);
+      if (newSpeed < 0.14 && input.throttle < 0.02 && input.brake < 0.02) {
+        this.velocity.set(0, 0, 0);
+        this.yawRate *= 0.6;
+      } else if (newSpeed < 1.2) {
+        // Gentle low-speed yaw damping so parking turns feel natural
+        this.yawRate *= Math.exp(-3.5 * h);
+      }
+
+      // Clamp max yaw rate against numerical extremes only
+      this.yawRate = THREE.MathUtils.clamp(this.yawRate, -3.2, 3.2);
+      this.heading += this.yawRate * h;
+
+      // Integrate World Position
+      const nextX = this.position.x + this.velocity.x * h;
+      const nextZ = this.position.z + this.velocity.z * h;
+
+      // Smooth barrier / building / cliff guardrail collision resolution
+      const col = this.roadNet.resolveCollision(nextX, nextZ, this.position.y, 1.32);
+      this.position.x = col.x;
+      this.position.z = col.z;
+
+      if (col.hit) {
+        const vn = this.velocity.x * col.nx + this.velocity.z * col.nz;
+        if (vn < 0) {
+          this.velocity.x -= col.nx * vn * 1.15;
+          this.velocity.z -= col.nz * vn * 1.15;
+          this.velocity.x *= 0.85;
+          this.velocity.z *= 0.85;
+          this.yawRate *= 0.55;
+          if (-vn > 3.2 && this.impactCooldown <= 0) {
+            this.audio.playImpact(Math.min(1.0, -vn / 20));
+            this.impactCooldown = 0.28;
+          }
+        }
+      }
+
+      // Track tire slip magnitude for audio, skidmarks, and tire smoke
+      const slipDeg = Math.max(Math.abs(alphaFront), Math.abs(alphaRear));
+      const slipMetric = absVLong > 2.2 ? Math.min(1.2, slipDeg / 0.28) : 0;
+      const brakeLockSlip = input.handbrake && absVLong > 4 ? 0.92 : 0;
+      maxSlipThisFrame = Math.max(maxSlipThisFrame, slipMetric, brakeLockSlip);
+
+      lastLongAccel = aLong;
+      lastLatAccel = aLat;
     }
 
-    // Natural EV regenerative coasting + aerodynamic drag + rolling resistance
-    const aeroDrag = 0.00052 * vFwd * absSpd;
-    const rollingDrag = absSpd > 0.05 ? Math.sign(vFwd) * (0.48 + (input.throttle < 0.02 && input.brake < 0.02 ? 1.45 : 0)) : 0;
-    if (input.throttle < 0.02 && input.brake < 0.02 && vFwd > 0.5) {
-      this.powerOutput = -Math.min(0.32, vFwd / 50);
-    }
+    // Smooth telemetry accelerations & G-forces
+    this.smoothedLongAccel += (lastLongAccel - this.smoothedLongAccel) * Math.min(1, frameDt * 8);
+    this.smoothedLatAccel += (lastLatAccel - this.smoothedLatAccel) * Math.min(1, frameDt * 8);
+    this.longG = this.smoothedLongAccel / GRAVITY;
+    this.lateralG = this.smoothedLatAccel / GRAVITY;
 
-    // Surface slope gravity component (e.g., climbing Bay Bridge ramp!)
-    const surf = this.worldMap.sampleSurface(this.position.x, this.position.z);
-    const slopeFwd = surf.normal.x * fwdX + surf.normal.z * fwdZ;
-    const gravitySlope = slopeFwd * 9.81;
-
-    vFwd += (longAccel - aeroDrag - rollingDrag + gravitySlope) * clampedDt;
-    if (Math.abs(vFwd) < 0.06 && input.throttle < 0.02 && input.brake < 0.02) {
-      vFwd = 0;
-    }
-    vFwd = THREE.MathUtils.clamp(vFwd, -maxReverseMs, maxForwardMs);
-
-    // Bicycle-model yaw rate + realistic tire cornering grip & controllable drift
-    const wheelbase = 2.875;
-    const effectiveSpeed = Math.abs(vFwd) > 0.15 ? vFwd : 0;
-    const turnFactor = input.handbrake ? 1.48 : 1.0;
-    const angularVel = (effectiveSpeed / wheelbase) * Math.tan(this.steerAngle) * turnFactor;
-    this.heading += angularVel * clampedDt;
-
-    // Lateral grip (handbrake loosens rear grip smoothly for realistic drifts!)
-    const latGrip = input.handbrake ? 2.1 : 9.4;
-    // Inject slight centrifugal lateral velocity during hard cornering so drift & slip feel tactile
-    vLeft -= angularVel * vFwd * (input.handbrake ? 0.28 : 0.085) * clampedDt;
-    vLeft *= Math.exp(-latGrip * clampedDt);
-
-    // Recompute world velocity from updated heading & local velocities
+    // Final body-frame velocities & surface height/slope alignment
     const nFwdX = Math.sin(this.heading);
     const nFwdZ = Math.cos(this.heading);
     const nLeftX = Math.cos(this.heading);
     const nLeftZ = -Math.sin(this.heading);
 
-    this.velocity.x = nFwdX * vFwd + nLeftX * vLeft;
-    this.velocity.z = nFwdZ * vFwd + nLeftZ * vLeft;
+    this.forwardSpeed = this.velocity.x * nFwdX + this.velocity.z * nFwdZ;
+    this.lateralSpeed = this.velocity.x * nLeftX + this.velocity.z * nLeftZ;
+    this.speedKmh = Math.hypot(this.velocity.x, this.velocity.z) * 3.6;
+    this.tireSlip = maxSlipThisFrame;
 
-    // Integrate position
-    const nextX = this.position.x + this.velocity.x * clampedDt;
-    const nextZ = this.position.z + this.velocity.z * clampedDt;
+    const finalSurf = this.roadNet.sampleSurface(this.position.x, this.position.z);
+    this.position.y += (finalSurf.height - this.position.y) * Math.min(1, frameDt * 22);
 
-    // Collision resolution against city buildings, seawall, and Bay Bridge concrete Jersey barriers
-    const col = this.worldMap.resolveCollision(nextX, nextZ, this.position.y, 1.35);
-    this.position.x = col.x;
-    this.position.z = col.z;
+    const nProjFwd = finalSurf.normal.x * nFwdX + finalSurf.normal.z * nFwdZ;
+    const nProjLeft = finalSurf.normal.x * nLeftX + finalSurf.normal.z * nLeftZ;
+    const targetSurfPitch = Math.asin(THREE.MathUtils.clamp(nProjFwd, -0.45, 0.45));
+    const targetSurfRoll = -Math.asin(THREE.MathUtils.clamp(nProjLeft, -0.45, 0.45));
+    this.surfacePitch += (targetSurfPitch - this.surfacePitch) * Math.min(1, frameDt * 12);
+    this.surfaceRoll += (targetSurfRoll - this.surfaceRoll) * Math.min(1, frameDt * 12);
 
-    if (col.hit) {
-      const vn = this.velocity.x * col.nx + this.velocity.z * col.nz;
-      if (vn < 0) {
-        // Slide smoothly along wall/barrier while absorbing normal impact energy
-        this.velocity.x -= col.nx * vn * 1.18;
-        this.velocity.z -= col.nz * vn * 1.18;
-        this.velocity.x *= 0.84;
-        this.velocity.z *= 0.84;
-        if (-vn > 3.5 && this.impactCooldown <= 0) {
-          this.audio.playImpact(Math.min(1.0, -vn / 22));
-          this.impactCooldown = 0.28;
-        }
-      }
-    }
+    // Real spring-damper chassis weight transfer pitch (squat/dive) & cornering body roll driven by actual G-forces!
+    const targetChassisPitch = THREE.MathUtils.clamp(-this.smoothedLongAccel * 0.0028, -0.048, 0.042);
+    const targetChassisRoll = THREE.MathUtils.clamp(-this.smoothedLatAccel * 0.0046, -0.062, 0.062);
+    this.chassisPitch += (targetChassisPitch - this.chassisPitch) * Math.min(1, frameDt * 9);
+    this.chassisRoll += (targetChassisRoll - this.chassisRoll) * Math.min(1, frameDt * 8.5);
 
-    // Smooth surface height & road pitch/roll alignment (Bay Bridge ramps & curbs!)
-    const newSurf = this.worldMap.sampleSurface(this.position.x, this.position.z);
-    this.position.y += (newSurf.height - this.position.y) * Math.min(1, clampedDt * 18);
-
-    const nProjFwd = newSurf.normal.x * nFwdX + newSurf.normal.z * nFwdZ;
-    const nProjLeft = newSurf.normal.x * nLeftX + newSurf.normal.z * nLeftZ;
-    const targetSurfPitch = Math.asin(THREE.MathUtils.clamp(nProjFwd, -0.4, 0.4));
-    const targetSurfRoll = -Math.asin(THREE.MathUtils.clamp(nProjLeft, -0.4, 0.4));
-    this.surfacePitch += (targetSurfPitch - this.surfacePitch) * Math.min(1, clampedDt * 12);
-    this.surfaceRoll += (targetSurfRoll - this.surfaceRoll) * Math.min(1, clampedDt * 12);
-
-    // Weight-transfer chassis pitch (squat/dive) & cornering body roll
-    const targetChassisPitch = THREE.MathUtils.clamp(-longAccel * 0.0022, -0.042, 0.038);
-    const latAccel = angularVel * vFwd;
-    const targetChassisRoll = THREE.MathUtils.clamp(latAccel * 0.0038, -0.055, 0.055);
-    this.chassisPitch += (targetChassisPitch - this.chassisPitch) * Math.min(1, clampedDt * 9);
-    this.chassisRoll += (targetChassisRoll - this.chassisRoll) * Math.min(1, clampedDt * 8.5);
-
-    // Update telemetry properties
-    this.forwardSpeed = vFwd;
-    this.lateralSpeed = vLeft;
-    this.speedKmh = Math.abs(vFwd) * 3.6;
-    if (absSpd < 0.2 && input.throttle < 0.02 && input.brake < 0.02) {
+    // Gear readout
+    if (this.speedKmh < 0.7 && input.throttle < 0.02 && input.brake < 0.02) {
       this.gear = 'P';
-    } else if (vFwd < -0.25 || reversingVisual) {
+    } else if (this.forwardSpeed < -0.25 || reversingVisual) {
       this.gear = 'R';
     } else {
       this.gear = 'D';
     }
 
-    // Tire slip metric for audio, skidmarks, and tire smoke
-    const latSlip = Math.abs(vLeft) / Math.max(4.5, absSpd);
-    const brakeSlip = input.handbrake && absSpd > 5 ? 0.85 : brakingVisual && absSpd > 16 && input.brake > 0.8 ? 0.42 : 0;
-    this.tireSlip = Math.max(latSlip * 1.45, brakeSlip);
-
-    // Animate wheels & cabin steering wheel!
-    this.wheelSpinAngle += (vFwd / 0.337) * clampedDt;
-    if (this.wheelPivots.fl) this.wheelPivots.fl.rotation.y = this.steerAngle * 1.05;
-    if (this.wheelPivots.fr) this.wheelPivots.fr.rotation.y = this.steerAngle * 0.95;
+    // Animate 4 wheels (Ackermann front steer + rolling spin) & cabin steering wheel!
+    this.wheelSpinAngle += (this.forwardSpeed / WHEEL_RADIUS) * frameDt;
+    if (this.wheelPivots.fl) this.wheelPivots.fl.rotation.y = this.steerAngle * 1.04;
+    if (this.wheelPivots.fr) this.wheelPivots.fr.rotation.y = this.steerAngle * 0.96;
     if (this.wheelMeshes.fl) this.wheelMeshes.fl.rotation.x = this.wheelSpinAngle;
     if (this.wheelMeshes.fr) this.wheelMeshes.fr.rotation.x = this.wheelSpinAngle;
     if (this.wheelMeshes.rl) this.wheelMeshes.rl.rotation.x = this.wheelSpinAngle;
     if (this.wheelMeshes.rr) this.wheelMeshes.rr.rotation.x = this.wheelSpinAngle;
 
     if (this.steeringWheel) {
-      // Rotate Tesla steering wheel realistically around its local steering column axis
-      const wheelRot = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0.34, 0.94).normalize(), -this.steerAngle * 4.5);
+      const wheelRot = new THREE.Quaternion().setFromAxisAngle(
+        new THREE.Vector3(0, 0.34, 0.94).normalize(),
+        -this.steerAngle * 4.8
+      );
       this.steeringWheel.quaternion.copy(this.steeringWheelInitQuat).multiply(wheelRot);
     }
 
-    // Reactive brake lights & reverse lights
-    const brakeIntensity = brakingVisual ? 3.2 : this.headlightsOn ? 0.95 : 0.25;
+    // Reactive brake lights, reverse lights & headlights (auto headlights inside Rock Tunnel!)
+    const autoHeadlights = this.headlightsOn || finalSurf.inTunnel;
+    this.headLightL.intensity = autoHeadlights ? 72 : 0;
+    this.headLightR.intensity = autoHeadlights ? 72 : 0;
+    for (const m of this.headLedMaterials) {
+      m.emissiveIntensity = autoHeadlights ? 2.4 : 0.65;
+    }
+
+    const brakeIntensity = brakingVisual ? 3.2 : autoHeadlights ? 0.95 : 0.25;
     for (const m of this.brakeMaterials) {
       m.emissiveIntensity = brakeIntensity;
     }
@@ -512,10 +649,8 @@ export class CarController {
       m.emissiveIntensity = reversingVisual ? 2.4 : 0.0;
     }
 
-    // Lay dynamic tire skidmarks & tire dust when drifting or hard braking!
-    this.updateSkidsAndSmoke(clampedDt, nFwdX, nFwdZ, nLeftX, nLeftZ, scene);
-
-    // Sync Three.js transforms & audio
+    // Skidmarks & tire smoke when exceeding real rubber slip threshold!
+    this.updateSkidsAndSmoke(frameDt, nFwdX, nFwdZ, nLeftX, nLeftZ, scene);
     this.syncTransforms();
     this.audio.update(this.speedKmh, this.powerOutput, this.tireSlip);
   }
@@ -531,27 +666,31 @@ export class CarController {
     this.skidTimer += dt;
     this.smokeTimer += dt;
 
-    if (this.tireSlip > 0.28 && this.speedKmh > 14 && this.skidTimer > 0.025) {
+    // Velocity heading for skid orientation
+    const velYaw = Math.hypot(this.velocity.x, this.velocity.z) > 1
+      ? Math.atan2(this.velocity.x, this.velocity.z)
+      : this.heading;
+
+    if (this.tireSlip > 0.36 && this.speedKmh > 14 && this.skidTimer > 0.024) {
       this.skidTimer = 0;
-      // Rear left and rear right tire ground contact spots
       for (const side of [-0.79, 0.79]) {
         const wx = this.position.x - fwdX * 1.38 + leftX * side;
         const wz = this.position.z - fwdZ * 1.38 + leftZ * side;
         const m = this.skidMeshes[this.skidIndex];
         m.visible = true;
-        m.position.set(wx, this.position.y + 0.038, wz);
-        m.rotation.set(0, this.heading, 0);
+        m.position.set(wx, this.position.y + 0.048, wz);
+        m.rotation.set(0, velYaw, 0);
         this.skidIndex = (this.skidIndex + 1) % this.skidMeshes.length;
       }
     }
 
-    if (this.tireSlip > 0.36 && this.speedKmh > 18 && this.smokeTimer > 0.055 && this.smokePuffs.length < 36) {
+    if (this.tireSlip > 0.48 && this.speedKmh > 18 && this.smokeTimer > 0.05 && this.smokePuffs.length < 36) {
       this.smokeTimer = 0;
       for (const side of [-0.78, 0.78]) {
         const puff = new THREE.Mesh(this.smokeGeom, this.smokeMat.clone());
         puff.position.set(
           this.position.x - fwdX * 1.48 + leftX * side,
-          this.position.y + 0.22,
+          this.position.y + 0.24,
           this.position.z - fwdZ * 1.48 + leftZ * side
         );
         scene.add(puff);
@@ -584,7 +723,6 @@ export class CarController {
   private syncTransforms(): void {
     this.root.position.copy(this.position);
     this.root.rotation.set(0, this.heading, 0);
-    // Apply combined road slope + suspension weight transfer on chassis pivot
     this.bodyPivot.rotation.set(this.surfacePitch + this.chassisPitch, 0, this.surfaceRoll + this.chassisRoll);
   }
 }

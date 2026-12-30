@@ -1,22 +1,30 @@
-import { BRIDGE, EW_ROADS, NS_ROADS, SEAWALL_X } from '../world/WorldMap';
+import { LIGHTHOUSE_PLAZA, ROUNDABOUT_CENTER, ROUNDABOUT_OUTER_R, RoadNetwork, WATER_LEVEL, WHARF_APRON } from '../world/RoadNetwork';
 
 export class Minimap {
   private canvas: HTMLCanvasElement;
   private ctx: CanvasRenderingContext2D;
   private wrap: HTMLElement;
   private compassEl: HTMLElement;
+  private bgCanvas: HTMLCanvasElement;
+  private roadNet: RoadNetwork;
 
-  // Map spans world X in [-470, +900], Z in [-520, +520]
-  private minX = -470;
-  private maxX = 900;
+  // World bounding window covering the entire handcrafted coastal peninsula
+  private minX = -530;
+  private maxX = 480;
   private minZ = -540;
-  private maxZ = 540;
+  private maxZ = 450;
 
-  constructor() {
+  constructor(roadNet: RoadNetwork) {
+    this.roadNet = roadNet;
     this.canvas = document.getElementById('minimap-canvas') as HTMLCanvasElement;
     this.ctx = this.canvas.getContext('2d')!;
     this.wrap = document.getElementById('minimap-wrap')!;
     this.compassEl = document.getElementById('compass-label')!;
+
+    this.bgCanvas = document.createElement('canvas');
+    this.bgCanvas.width = this.canvas.width;
+    this.bgCanvas.height = this.canvas.height;
+    this.bakeStaticMap();
 
     this.wrap.addEventListener('click', (e) => {
       e.stopPropagation();
@@ -27,69 +35,91 @@ export class Minimap {
   private toMap(x: number, z: number): [number, number] {
     const w = this.canvas.width;
     const h = this.canvas.height;
-    const pad = 12;
+    const pad = 10;
     const nx = (x - this.minX) / (this.maxX - this.minX);
     const nz = (z - this.minZ) / (this.maxZ - this.minZ);
     return [pad + nx * (w - pad * 2), pad + nz * (h - pad * 2)];
   }
 
+  private bakeStaticMap(): void {
+    const ctx = this.bgCanvas.getContext('2d')!;
+    const w = this.bgCanvas.width;
+    const h = this.bgCanvas.height;
+
+    // Sample actual handcrafted peninsula coastline & elevation shading directly onto static minimap cache!
+    const img = ctx.createImageData(w, h);
+    const pad = 10;
+    for (let py = 0; py < h; py++) {
+      const nz = (py - pad) / (h - pad * 2);
+      const wz = this.minZ + nz * (this.maxZ - this.minZ);
+      for (let px = 0; px < w; px++) {
+        const nx = (px - pad) / (w - pad * 2);
+        const wx = this.minX + nx * (this.maxX - this.minX);
+        const elev = this.roadNet.baseTerrainHeight(wx, wz);
+        const idx = (py * w + px) * 4;
+        if (elev < WATER_LEVEL + 0.1) {
+          // Bay water
+          img.data[idx] = 22;
+          img.data[idx + 1] = 40;
+          img.data[idx + 2] = 52;
+        } else {
+          // Peninsula land with subtle topographic shading
+          const shade = Math.min(28, Math.max(0, Math.round(elev * 0.65)));
+          img.data[idx] = 42 + shade;
+          img.data[idx + 1] = 48 + shade;
+          img.data[idx + 2] = 52 + Math.round(shade * 0.85);
+        }
+        img.data[idx + 3] = 255;
+      }
+    }
+    ctx.putImageData(img, 0, 0);
+
+    // Draw Wharf Drift Apron & Lighthouse Turnaround
+    const [ax0, az0] = this.toMap(WHARF_APRON.minX, WHARF_APRON.minZ);
+    const [ax1, az1] = this.toMap(WHARF_APRON.maxX, WHARF_APRON.maxZ);
+    ctx.fillStyle = '#474f59';
+    ctx.fillRect(ax0, az0, ax1 - ax0, az1 - az0);
+
+    const [lx, lz] = this.toMap(LIGHTHOUSE_PLAZA.x, LIGHTHOUSE_PLAZA.z);
+    ctx.beginPath();
+    ctx.arc(lx, lz, 6, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Draw all handcrafted spline roads!
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    for (const route of this.roadNet.routes) {
+      const pts = route.points;
+      for (let i = 0; i < (route.closed ? pts.length : pts.length - 1); i++) {
+        const p0 = pts[i];
+        const p1 = pts[(i + 1) % pts.length];
+        const [x0, y0] = this.toMap(p0.pos.x, p0.pos.z);
+        const [x1, y1] = this.toMap(p1.pos.x, p1.pos.z);
+        ctx.strokeStyle = p0.isBridge ? '#aeb9c7' : p0.isTunnel ? '#6f7985' : '#85909d';
+        ctx.lineWidth = p0.isBridge ? 3.8 : 3.2;
+        ctx.beginPath();
+        ctx.moveTo(x0, y0);
+        ctx.lineTo(x1, y1);
+        ctx.stroke();
+      }
+    }
+
+    // Civic Plaza Roundabout ring
+    const [rx, ry] = this.toMap(ROUNDABOUT_CENTER.x, ROUNDABOUT_CENTER.z);
+    const mapR = (ROUNDABOUT_OUTER_R / (this.maxX - this.minX)) * (w - pad * 2);
+    ctx.strokeStyle = '#9aa5b2';
+    ctx.lineWidth = 3.5;
+    ctx.beginPath();
+    ctx.arc(rx, ry, mapR * 0.78, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+
   public render(playerX: number, playerZ: number, heading: number, trafficCoords: { x: number; z: number }[]): void {
     const ctx = this.ctx;
-    const w = this.canvas.width;
-    const h = this.canvas.height;
-
-    // Bay water background
-    ctx.fillStyle = '#182936';
-    ctx.fillRect(0, 0, w, h);
-
-    // City landmass
-    const [lx0, lz0] = this.toMap(-470, -470);
-    const [lx1, lz1] = this.toMap(SEAWALL_X, 470);
-    ctx.fillStyle = '#2a3037';
-    ctx.fillRect(lx0, lz0, lx1 - lx0, lz1 - lz0);
-
-    // City avenues
-    ctx.strokeStyle = '#5c6570';
-    ctx.lineCap = 'round';
-    for (const r of NS_ROADS) {
-      const [x0, y0] = this.toMap(r.coord, r.min);
-      const [x1, y1] = this.toMap(r.coord, r.max);
-      ctx.lineWidth = r.width > 20 ? 3.2 : 2.2;
-      ctx.beginPath();
-      ctx.moveTo(x0, y0);
-      ctx.lineTo(x1, y1);
-      ctx.stroke();
-    }
-    for (const r of EW_ROADS) {
-      const [x0, y0] = this.toMap(r.min, r.coord);
-      const [x1, y1] = this.toMap(r.max, r.coord);
-      ctx.lineWidth = r.width > 20 ? 3.2 : 2.2;
-      ctx.beginPath();
-      ctx.moveTo(x0, y0);
-      ctx.lineTo(x1, y1);
-      ctx.stroke();
-    }
-
-    // Elevated Bay Bridge Loop
-    ctx.strokeStyle = '#9aa5b2';
-    ctx.lineWidth = 3.0;
-    ctx.beginPath();
-    const [bs0x, bs0y] = this.toMap(BRIDGE.rampStartX, BRIDGE.southZ);
-    const [bs1x, bs1y] = this.toMap(BRIDGE.straightEndX, BRIDGE.southZ);
-    const [be0x, be0y] = this.toMap(BRIDGE.eastX, BRIDGE.curveCenterZSouth);
-    const [be1x, be1y] = this.toMap(BRIDGE.eastX, BRIDGE.curveCenterZNorth);
-    const [bn1x, bn1y] = this.toMap(BRIDGE.straightEndX, BRIDGE.northZ);
-    const [bn0x, bn0y] = this.toMap(BRIDGE.rampStartX, BRIDGE.northZ);
-    ctx.moveTo(bs0x, bs0y);
-    ctx.lineTo(bs1x, bs1y);
-    ctx.quadraticCurveTo(be0x, bs1y, be0x, be0y);
-    ctx.lineTo(be1x, be1y);
-    ctx.quadraticCurveTo(be1x, bn1y, bn1x, bn1y);
-    ctx.lineTo(bn0x, bn0y);
-    ctx.stroke();
+    ctx.drawImage(this.bgCanvas, 0, 0);
 
     // Traffic dots
-    ctx.fillStyle = 'rgba(210, 216, 224, 0.45)';
+    ctx.fillStyle = 'rgba(214, 220, 228, 0.55)';
     for (const tc of trafficCoords) {
       const [tx, ty] = this.toMap(tc.x, tc.z);
       ctx.fillRect(tx - 1.5, ty - 1.5, 3, 3);
@@ -97,12 +127,11 @@ export class Minimap {
 
     // Player chevron
     const [px, py] = this.toMap(playerX, playerZ);
-    // In canvas, +X is right, +Y is down (+Z). Car forward vector is (sin(h), cos(h)).
     const angle = Math.atan2(Math.cos(heading), Math.sin(heading));
     ctx.save();
     ctx.translate(px, py);
     ctx.rotate(angle);
-    ctx.fillStyle = '#f2f4f7';
+    ctx.fillStyle = '#f4f6f8';
     ctx.strokeStyle = '#12161c';
     ctx.lineWidth = 1.6;
     ctx.beginPath();
@@ -115,7 +144,6 @@ export class Minimap {
     ctx.stroke();
     ctx.restore();
 
-    // Compass heading label (0 = S, PI = N, PI/2 = E, -PI/2 = W)
     const fx = Math.sin(heading);
     const fz = Math.cos(heading);
     const deg = ((Math.atan2(fx, -fz) * 180) / Math.PI + 360) % 360;
