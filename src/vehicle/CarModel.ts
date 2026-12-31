@@ -14,12 +14,12 @@ export interface PaintPreset {
 }
 
 export const PAINT_PRESETS: PaintPreset[] = [
-  { name: '珍珠白', hex: '#e4e7eb', color: 0xe2e6ea, metalness: 0.22, roughness: 0.16, clearcoat: 1.0 },
-  { name: '深空灰', hex: '#434952', color: 0x3b4048, metalness: 0.65, roughness: 0.18, clearcoat: 1.0 },
-  { name: '烈焰紅', hex: '#8f1b22', color: 0x8a1820, metalness: 0.50, roughness: 0.16, clearcoat: 1.0 },
-  { name: '冰川銀', hex: '#a2aab3', color: 0x9fa8b2, metalness: 0.74, roughness: 0.17, clearcoat: 1.0 },
-  { name: '海軍藍', hex: '#1e3552', color: 0x1a304c, metalness: 0.58, roughness: 0.18, clearcoat: 1.0 },
-  { name: '曜石黑', hex: '#14171c', color: 0x13161b, metalness: 0.44, roughness: 0.14, clearcoat: 1.0 },
+  { name: '珍珠白', hex: '#d8dde3', color: 0xd6dbe0, metalness: 0.16, roughness: 0.28, clearcoat: 0.90 },
+  { name: '深空灰', hex: '#3e444d', color: 0x363b43, metalness: 0.62, roughness: 0.27, clearcoat: 0.94 },
+  { name: '烈焰紅', hex: '#86181f', color: 0x82151c, metalness: 0.48, roughness: 0.25, clearcoat: 0.94 },
+  { name: '冰川銀', hex: '#9aa2ab', color: 0x959ea8, metalness: 0.72, roughness: 0.26, clearcoat: 0.92 },
+  { name: '海軍藍', hex: '#1b314d', color: 0x172b45, metalness: 0.56, roughness: 0.26, clearcoat: 0.94 },
+  { name: '曜石黑', hex: '#111419', color: 0x101318, metalness: 0.38, roughness: 0.22, clearcoat: 0.96 },
 ];
 
 export interface WheelRig {
@@ -66,19 +66,12 @@ import { VehicleTelemetry } from '../physics/VehiclePhysics';
 const FROZEN_SCREEN_STICKER_REGEX =
   /^Touchscreen_(Navigation|Map_|Blue_Route|Position|Status_|Lane_Markers|Car_|Speed_Zero|Top_|Control_|Battery_)/i;
 
-const CABIN_MATTE_MATS = new Set([
-  'dash',
-  'leather',
-  'leatherside',
-  'carpet',
-  'softblack',
-  'wood',
-  'woodline',
-  'wheelleather',
-  'felt',
-  'piping',
-  'stitch',
-]);
+const LEATHER_MATS = new Set(['dash', 'leather', 'leatherside', 'wheelleather']);
+const WOOD_MATS = new Set(['wood', 'woodline']);
+const CABIN_FABRIC_MATS = new Set(['carpet', 'felt', 'piping', 'stitch', 'speaker']);
+const TIRE_RUBBER_MATS = new Set(['tread', 'groove', 'rubber']);
+const RECESS_DARK_MATS = new Set(['panelgap', 'cavity', 'seam', 'under', 'frit']);
+const SATIN_TRIM_MATS = new Set(['black', 'softblack', 'graphite', 'badgedark', 'edge', 'dim']);
 
 function stripToPosNormal(src: THREE.BufferGeometry): THREE.BufferGeometry {
   const g = src.index ? src.toNonIndexed() : src.clone();
@@ -92,6 +85,44 @@ function stripToPosNormal(src: THREE.BufferGeometry): THREE.BufferGeometry {
   }
   g.dispose();
   return out;
+}
+
+/**
+ * Generates clean triplanar box-projected UVs directly from transformed vertices & normals.
+ * Enables authentic generated leather micro-grain and horizontal open-pore walnut wood veneer
+ * on UV-less CAD/GLB meshes with zero runtime shader overhead!
+ */
+function addBoxProjectedUVs(geo: THREE.BufferGeometry, scale: number, horizontalWood = false): void {
+  const pos = geo.getAttribute('position');
+  const nrm = geo.getAttribute('normal');
+  const count = pos.count;
+  const uvs = new Float32Array(count * 2);
+
+  for (let i = 0; i < count; i++) {
+    const x = pos.getX(i);
+    const y = pos.getY(i);
+    const z = pos.getZ(i);
+    if (horizontalWood) {
+      // Run walnut wood grain cleanly left-to-right across dashboard (X) with gentle Y/Z wrap
+      uvs[i * 2] = x * scale;
+      uvs[i * 2 + 1] = (y * 0.85 + z * 0.65) * scale;
+    } else {
+      const ax = Math.abs(nrm.getX(i));
+      const ay = Math.abs(nrm.getY(i));
+      const az = Math.abs(nrm.getZ(i));
+      if (ay >= ax && ay >= az) {
+        uvs[i * 2] = x * scale;
+        uvs[i * 2 + 1] = z * scale;
+      } else if (ax >= ay && ax >= az) {
+        uvs[i * 2] = z * scale;
+        uvs[i * 2 + 1] = y * scale;
+      } else {
+        uvs[i * 2] = x * scale;
+        uvs[i * 2 + 1] = y * scale;
+      }
+    }
+  }
+  geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
 }
 
 export class CarModel {
@@ -112,6 +143,9 @@ export class CarModel {
   private brakeMaterials: THREE.MeshStandardMaterial[] = [];
   private reverseMaterials: THREE.MeshStandardMaterial[] = [];
   private headLedMaterials: THREE.MeshStandardMaterial[] = [];
+  private rotorMaterials: THREE.MeshStandardMaterial[] = [];
+  private brakeGroundGlowMat: THREE.MeshBasicMaterial | null = null;
+  private brakeHeat = 0; // 0..1 physical thermal state of brake rotors
   private headLightL: THREE.SpotLight;
   private headLightR: THREE.SpotLight;
 
@@ -203,25 +237,58 @@ export class CarModel {
       rig.suspensionGroup.add(wm);
     }
 
-    // Grounded soft contact AO plane right beneath the car
+    // Sculpted Tesla Model 3 underbody + 4-wheel tight contact Ambient Occlusion shadow
     const aoCanvas = document.createElement('canvas');
     aoCanvas.width = 256;
     aoCanvas.height = 512;
     const ctx = aoCanvas.getContext('2d')!;
-    const grad = ctx.createRadialGradient(128, 256, 40, 128, 256, 124);
-    grad.addColorStop(0.0, 'rgba(6, 8, 12, 0.72)');
-    grad.addColorStop(0.60, 'rgba(8, 10, 14, 0.42)');
-    grad.addColorStop(0.86, 'rgba(8, 10, 14, 0.12)');
-    grad.addColorStop(1.0, 'rgba(8, 10, 14, 0.0)');
+    ctx.clearRect(0, 0, 256, 512);
+
+    // 1) Wide soft ambient chassis penumbra
     ctx.save();
-    ctx.scale(1.0, 2.0);
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, 256, 256);
+    ctx.translate(128, 256);
+    ctx.scale(1.0, 2.08);
+    const outer = ctx.createRadialGradient(0, 0, 28, 0, 0, 118);
+    outer.addColorStop(0.0, 'rgba(4, 6, 9, 0.68)');
+    outer.addColorStop(0.55, 'rgba(6, 8, 12, 0.44)');
+    outer.addColorStop(0.82, 'rgba(6, 8, 12, 0.12)');
+    outer.addColorStop(1.0, 'rgba(6, 8, 12, 0.0)');
+    ctx.fillStyle = outer;
+    ctx.fillRect(-128, -128, 256, 256);
     ctx.restore();
+
+    // 2) Tight dark under-floor core occlusion matching exact chassis silhouette
+    ctx.save();
+    ctx.filter = 'blur(10px)';
+    ctx.fillStyle = 'rgba(3, 4, 6, 0.72)';
+    ctx.beginPath();
+    ctx.roundRect(50, 56, 156, 398, 42);
+    ctx.fill();
+    ctx.restore();
+
+    // 3) Four ultra-dark tire-patch contact anchors (FL, FR, RL, RR)
+    const wheelPatches = [
+      [54, 116],
+      [202, 116],
+      [54, 388],
+      [202, 388],
+    ];
+    for (const [wx, wy] of wheelPatches) {
+      ctx.save();
+      ctx.translate(wx, wy);
+      ctx.scale(0.8, 1.55);
+      const wg = ctx.createRadialGradient(0, 0, 4, 0, 0, 34);
+      wg.addColorStop(0.0, 'rgba(2, 3, 5, 0.90)');
+      wg.addColorStop(0.52, 'rgba(4, 5, 8, 0.50)');
+      wg.addColorStop(1.0, 'rgba(4, 5, 8, 0.0)');
+      ctx.fillStyle = wg;
+      ctx.fillRect(-36, -36, 72, 72);
+      ctx.restore();
+    }
 
     const aoTex = new THREE.CanvasTexture(aoCanvas);
     const aoPlane = new THREE.Mesh(
-      new THREE.PlaneGeometry(2.38, 5.22),
+      new THREE.PlaneGeometry(2.44, 5.26),
       new THREE.MeshBasicMaterial({
         map: aoTex,
         transparent: true,
@@ -231,8 +298,35 @@ export class CarModel {
       })
     );
     aoPlane.rotation.x = -Math.PI / 2;
-    aoPlane.position.set(0, 0.028, 0.02);
+    aoPlane.position.set(0, 0.022, 0.02);
     this.chassisGroup.add(aoPlane);
+
+    // Subtle grounded asphalt reflection pool for brake lights (realistic low-intensity warm red bounce, zero neon)
+    const bgCanvas = document.createElement('canvas');
+    bgCanvas.width = 128;
+    bgCanvas.height = 128;
+    const bctx = bgCanvas.getContext('2d')!;
+    const bgGrad = bctx.createRadialGradient(64, 36, 6, 64, 62, 62);
+    bgGrad.addColorStop(0.0, 'rgba(185, 22, 18, 0.72)');
+    bgGrad.addColorStop(0.45, 'rgba(155, 16, 14, 0.30)');
+    bgGrad.addColorStop(1.0, 'rgba(120, 10, 10, 0.0)');
+    bctx.fillStyle = bgGrad;
+    bctx.fillRect(0, 0, 128, 128);
+    const bgTex = new THREE.CanvasTexture(bgCanvas);
+    bgTex.colorSpace = THREE.SRGBColorSpace;
+    this.brakeGroundGlowMat = new THREE.MeshBasicMaterial({
+      map: bgTex,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+    });
+    const brakeGlowPlane = new THREE.Mesh(new THREE.PlaneGeometry(2.4, 2.6), this.brakeGroundGlowMat);
+    brakeGlowPlane.rotation.x = -Math.PI / 2;
+    brakeGlowPlane.position.set(0, 0.026, -3.15);
+    this.chassisGroup.add(brakeGlowPlane);
   }
 
   public async load(onProgress?: (pct: number) => void): Promise<void> {
@@ -241,31 +335,55 @@ export class CarModel {
     draco.setDecoderPath('./draco/');
     loader.setDRACOLoader(draco);
 
-    const gltf = await new Promise<{ scene: THREE.Group }>((resolve, reject) => {
-      loader.load(
-        `./models/tesla_model3.glb?v=${APP_VERSION}`,
-        (res) => resolve(res),
-        (ev) => {
-          if (ev.total > 0) onProgress?.(ev.loaded / ev.total);
-        },
-        reject
-      );
-    });
+    const texLoader = new THREE.TextureLoader();
+    const loadRepeatTex = (url: string, isColor: boolean): Promise<THREE.Texture> =>
+      new Promise((resolve, reject) => {
+        texLoader.load(
+          `${url}?v=${APP_VERSION}`,
+          (tex) => {
+            tex.colorSpace = isColor ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+            tex.wrapS = THREE.RepeatWrapping;
+            tex.wrapT = THREE.RepeatWrapping;
+            tex.anisotropy = 4;
+            tex.needsUpdate = true;
+            resolve(tex);
+          },
+          undefined,
+          reject
+        );
+      });
+
+    const [gltf, leatherAlbedo, leatherNormal, woodAlbedo, woodNormal] = await Promise.all([
+      new Promise<{ scene: THREE.Group }>((resolve, reject) => {
+        loader.load(
+          `./models/tesla_model3.glb?v=${APP_VERSION}`,
+          (res) => resolve(res),
+          (ev) => {
+            if (ev.total > 0) onProgress?.(ev.loaded / ev.total);
+          },
+          reject
+        );
+      }),
+      loadRepeatTex('./textures/leather_albedo.webp', true),
+      loadRepeatTex('./textures/leather_normal.webp', false),
+      loadRepeatTex('./textures/wood_albedo.webp', true),
+      loadRepeatTex('./textures/wood_normal.webp', false),
+    ]);
 
     const rawScene = gltf.scene;
     rawScene.updateMatrixWorld(true);
 
     // One-way black privacy glass materials:
-    // Exterior (FrontSide): Deep limousine jet-black mirror glass (rich dark black even at grazing side angles, zero see-through!)
+    // Exterior (FrontSide): Deep limousine jet-black mirror glass (rich dark black, crisp HDR horizon reflection!)
     const exteriorBlackGlassMat = new THREE.MeshPhysicalMaterial({
       name: 'privacy_glass_exterior',
       color: 0x020305,
-      metalness: 0.05,
-      roughness: 0.065,
-      clearcoat: 0.35,
-      clearcoatRoughness: 0.05,
-      reflectivity: 0.42,
-      envMapIntensity: 0.62,
+      metalness: 0.04,
+      roughness: 0.055,
+      clearcoat: 0.55,
+      clearcoatRoughness: 0.04,
+      specularIntensity: 0.55,
+      envMapIntensity: 0.68,
       side: THREE.FrontSide,
       transparent: false,
       opacity: 1.0,
@@ -276,24 +394,24 @@ export class CarModel {
     const interiorClearGlassMat = new THREE.MeshPhysicalMaterial({
       name: 'privacy_glass_interior',
       color: 0x101822,
-      metalness: 0.04,
+      metalness: 0.02,
       roughness: 0.06,
-      envMapIntensity: 0.25,
+      envMapIntensity: 0.16,
       side: THREE.BackSide,
       transparent: true,
-      opacity: 0.09,
+      opacity: 0.08,
       depthWrite: false,
     });
 
     const interiorRoofGlassMat = new THREE.MeshPhysicalMaterial({
       name: 'privacy_roof_interior',
       color: 0x0d131b,
-      metalness: 0.05,
+      metalness: 0.04,
       roughness: 0.08,
-      envMapIntensity: 0.3,
+      envMapIntensity: 0.22,
       side: THREE.BackSide,
       transparent: true,
-      opacity: 0.24,
+      opacity: 0.22,
       depthWrite: false,
     });
 
@@ -347,7 +465,7 @@ export class CarModel {
       arr.push(geo);
     };
 
-    // Prepare reusable enhanced materials (keyed by original material uuid)
+    // Prepare reusable physically calibrated materials (ZERO plastic glare, authentic tactile textures!)
     const enhancedMatCache = new Map<string, THREE.Material>();
     const prepareMaterial = (orig: THREE.Material, meshName: string): THREE.Material => {
       const mName = (orig.name || '').toLowerCase();
@@ -356,32 +474,109 @@ export class CarModel {
       if (enhancedMatCache.has(cacheKey)) return enhancedMatCache.get(cacheKey)!;
 
       const mat = orig.clone() as THREE.MeshPhysicalMaterial;
-      // Use FrontSide by default for GPU backface-cull performance unless genuinely thin trim
       mat.side = THREE.FrontSide;
 
       if (mName === 'paint') {
-        mat.clearcoat = 1.0;
-        mat.clearcoatRoughness = 0.04;
-        mat.envMapIntensity = 1.45;
+        // Multi-coat automotive metallic lacquer calibrated for our true HDR IBL
+        mat.clearcoat = 0.92;
+        mat.clearcoatRoughness = 0.055;
+        mat.specularIntensity = 0.72;
+        mat.envMapIntensity = 0.95;
         this.paintMaterial = mat;
       } else if (mName === 'lensglass') {
         mat.transparent = true;
-        mat.opacity = 0.22;
+        mat.opacity = 0.20;
         mat.roughness = 0.05;
-        mat.envMapIntensity = 1.6;
+        mat.specularIntensity = 0.65;
+        mat.envMapIntensity = 1.1;
         mat.depthWrite = false;
       } else if (mName === 'mirror') {
         // Sleek dark auto-dimming automotive mirror glass (never flat bright grey!)
-        mat.color.setHex(0x181f28);
+        mat.color.setHex(0x161c24);
         mat.metalness = 0.92;
         mat.roughness = 0.05;
-        mat.envMapIntensity = 1.3;
-      } else if (mName === 'chrome' || mName === 'silver' || mName === 'alloy') {
-        mat.envMapIntensity = 1.5;
-      } else if (CABIN_MATTE_MATS.has(mName)) {
-        // Rich shaded cabin tone so interior doesn't look washed out under bright sky IBL
-        mat.envMapIntensity = 0.30;
-        mat.roughness = Math.max(mat.roughness, 0.72);
+        mat.envMapIntensity = 1.05;
+      } else if (mName === 'chrome' || mName === 'silver' || mName === 'alloy' || mName === 'aluminum' || mName === 'badge') {
+        mat.metalness = Math.max(mat.metalness, 0.86);
+        mat.roughness = Math.max(0.18, Math.min(0.32, mat.roughness || 0.24));
+        mat.envMapIntensity = 0.92;
+      } else if (mName === 'caliper') {
+        mat.color.setHex(0xa6161c);
+        mat.metalness = 0.26;
+        mat.roughness = 0.34;
+        mat.clearcoat = 0.50;
+        mat.clearcoatRoughness = 0.14;
+        mat.envMapIntensity = 0.55;
+      } else if (mName === 'disc') {
+        // Real machined steel brake rotors with dynamic thermal orange glow under hard braking!
+        mat.color.setHex(0x70767e);
+        mat.metalness = 0.86;
+        mat.roughness = 0.36;
+        mat.envMapIntensity = 0.72;
+        mat.emissive = new THREE.Color(0x000000);
+        mat.emissiveIntensity = 0;
+        this.rotorMaterials.push(mat);
+      } else if (TIRE_RUBBER_MATS.has(mName)) {
+        // Deep vulcanized matte performance tire rubber (zero plastic shine!)
+        mat.color.setHex(mName === 'groove' ? 0x0c0e11 : 0x16181c);
+        mat.metalness = 0.0;
+        mat.roughness = 0.94;
+        mat.clearcoat = 0.0;
+        mat.clearcoatRoughness = 1.0;
+        mat.specularIntensity = 0.12;
+        mat.envMapIntensity = 0.12;
+      } else if (RECESS_DARK_MATS.has(mName)) {
+        // Deep matte recessed panel gaps & wheelhouse cavities -> sharp shutlines!
+        mat.color.setHex(0x050608);
+        mat.metalness = 0.0;
+        mat.roughness = 0.97;
+        mat.clearcoat = 0.0;
+        mat.clearcoatRoughness = 1.0;
+        mat.specularIntensity = 0.05;
+        mat.envMapIntensity = 0.04;
+      } else if (SATIN_TRIM_MATS.has(mName)) {
+        // Satin anodized black automotive trim (zero cheap gloss!)
+        mat.color.multiplyScalar(0.82);
+        mat.metalness = 0.04;
+        mat.roughness = 0.72;
+        mat.clearcoat = 0.0;
+        mat.clearcoatRoughness = 1.0;
+        mat.specularIntensity = 0.18;
+        mat.envMapIntensity = 0.20;
+      } else if (LEATHER_MATS.has(mName)) {
+        // Authentic matte automotive Nappa leather with generated pebble grain & ZERO plastic clearcoat!
+        mat.map = leatherAlbedo;
+        mat.normalMap = leatherNormal;
+        mat.normalScale = new THREE.Vector2(0.65, 0.65);
+        mat.color.setHex(mName === 'dash' ? 0x9aa0a8 : 0x8e949c);
+        mat.metalness = 0.0;
+        mat.roughness = 0.93;
+        mat.clearcoat = 0.0;
+        mat.clearcoatRoughness = 1.0;
+        mat.specularIntensity = 0.10;
+        mat.sheen = 0.14;
+        mat.sheenRoughness = 0.92;
+        mat.sheenColor = new THREE.Color(0x363b42);
+        mat.envMapIntensity = 0.18;
+      } else if (WOOD_MATS.has(mName)) {
+        // Authentic matte open-pore dark walnut Tesla dashboard veneer!
+        mat.map = woodAlbedo;
+        mat.normalMap = woodNormal;
+        mat.normalScale = new THREE.Vector2(0.55, 0.55);
+        mat.color.setHex(0xd6c8bc);
+        mat.metalness = 0.0;
+        mat.roughness = 0.93;
+        mat.clearcoat = 0.0;
+        mat.clearcoatRoughness = 1.0;
+        mat.specularIntensity = 0.10;
+        mat.envMapIntensity = 0.14;
+      } else if (CABIN_FABRIC_MATS.has(mName)) {
+        mat.metalness = 0.0;
+        mat.roughness = 0.95;
+        mat.clearcoat = 0.0;
+        mat.clearcoatRoughness = 1.0;
+        mat.specularIntensity = 0.08;
+        mat.envMapIntensity = 0.14;
       } else if (mName === 'red' || mName === 'redcore') {
         mat.emissive = new THREE.Color(0xd61e24);
         mat.emissiveIntensity = 0.35;
@@ -391,15 +586,22 @@ export class CarModel {
         mat.emissiveIntensity = 0.65;
         this.headLedMaterials.push(mat);
       } else if (mName === 'ambient') {
-        // Grounded matte aluminum accent strip (zero neon)
-        mat.color.setHex(0x98a1ac);
+        // Grounded satin brushed aluminum accent strip (zero neon)
+        mat.color.setHex(0x88919c);
+        mat.metalness = 0.65;
+        mat.roughness = 0.38;
+        mat.clearcoat = 0.0;
         mat.emissive = new THREE.Color(0x000000);
         mat.emissiveIntensity = 0;
-        mat.envMapIntensity = 0.35;
+        mat.envMapIntensity = 0.38;
       } else if (isReverse) {
         mat.emissive = new THREE.Color(0x000000);
         mat.emissiveIntensity = 0;
         this.reverseMaterials.push(mat);
+      } else {
+        // Safe non-plastic clamp for any remaining minor trim materials
+        mat.clearcoat = 0.0;
+        mat.envMapIntensity = Math.min(mat.envMapIntensity ?? 1.0, 0.38);
       }
 
       enhancedMatCache.set(cacheKey, mat);
@@ -427,6 +629,14 @@ export class CarModel {
 
     const tmpMatrix = new THREE.Matrix4();
 
+    const maybeAddGrainUVs = (geo: THREE.BufferGeometry, matName: string) => {
+      if (LEATHER_MATS.has(matName)) {
+        addBoxProjectedUVs(geo, 8.2, false);
+      } else if (WOOD_MATS.has(matName)) {
+        addBoxProjectedUVs(geo, 1.65, true);
+      }
+    };
+
     rawScene.traverse((obj) => {
       if (!(obj as THREE.Mesh).isMesh) return;
       const mesh = obj as THREE.Mesh;
@@ -452,6 +662,7 @@ export class CarModel {
         const g = stripToPosNormal(mesh.geometry);
         tmpMatrix.multiplyMatrices(invWheelMat[wheelKey], mesh.matrixWorld);
         g.applyMatrix4(tmpMatrix);
+        maybeAddGrainUVs(g, matName);
         addToBucket(wheelBuckets[wheelKey], prepareMaterial(origMat, meshName), g);
         return;
       }
@@ -461,6 +672,7 @@ export class CarModel {
         const g = stripToPosNormal(mesh.geometry);
         tmpMatrix.multiplyMatrices(invSteerMat, mesh.matrixWorld);
         g.applyMatrix4(tmpMatrix);
+        maybeAddGrainUVs(g, matName);
         addToBucket(steerBuckets, prepareMaterial(origMat, meshName), g);
         return;
       }
@@ -484,6 +696,7 @@ export class CarModel {
 
       const g = stripToPosNormal(mesh.geometry);
       g.applyMatrix4(mesh.matrixWorld);
+      maybeAddGrainUVs(g, matName);
       const prepared = prepareMaterial(origMat, meshName);
 
       if (isInterior) {
@@ -522,9 +735,9 @@ export class CarModel {
     flushBuckets(wheelBuckets.rl, this.wheels.rl.spinGroup, true);
     flushBuckets(wheelBuckets.rr, this.wheels.rr.spinGroup, true);
 
-    // Soft overhead cabin dome light (active ONLY in cockpit view!) for rich leather, stitch, wood & alloy modeling
-    const cabinLight = new THREE.PointLight(0xf6f1e8, 0.85, 2.3, 1.4);
-    cabinLight.position.set(0.16, 1.24, 0.16);
+    // Subtle soft ambient cabin bounce (zero point-light specular glare strip across dashboard!)
+    const cabinLight = new THREE.PointLight(0xf3ede4, 0.34, 2.4, 1.8);
+    cabinLight.position.set(0.18, 1.28, 0.08);
     this.interiorGroup.add(cabinLight);
 
     // Mount live real-time telemetry CanvasTexture flush inside Tesla Central_Touchscreen bezel
@@ -724,7 +937,10 @@ export class CarModel {
     wheelSuspOffsetY: readonly [number, number, number, number],
     wheelSpinRad: readonly [number, number, number, number],
     braking: boolean,
-    reversing: boolean
+    reversing: boolean,
+    dt = 0.016,
+    speedKmh = 0,
+    brakeInput = 0
   ): void {
     // 1) Independent 4-wheel vertical suspension articulation
     this.wheels.fl.suspensionGroup.position.y = this.wheels.fl.restLocalPos.y + wheelSuspOffsetY[0];
@@ -752,23 +968,39 @@ export class CarModel {
     this.wheels.rr.spinGroup.rotation.x = wheelSpinRad[3];
 
     // 4) Exact in-plane Steering Wheel rotation around measured column axis (0, -0.32402, 0.94605)
-    // Positive angle around +Z-pointing axis rotates top (+Y) toward -X (driver's RIGHT).
-    // steerNormalized = -1 (LEFT) -> negative angle -> top rotates toward +X (driver's LEFT).
-    // steerNormalized = +1 (RIGHT) -> positive angle -> top rotates toward -X (driver's RIGHT).
     if (this.steeringWheelGroup && this.interiorVisible) {
       const wheelAngleRad = steerNormalized * Math.PI * 1.75; // +/- 315 degrees lock-to-lock
       this.tmpSteerQuat.setFromAxisAngle(STEERING_COLUMN_AXIS, wheelAngleRad);
       this.steeringWheelGroup.quaternion.copy(this.tmpSteerQuat);
     }
 
-    // 5) Reactive Brake & Reverse Lights
+    // 5) Reactive Brake & Reverse Lights + Subtle Ground Reflection Pool
     const brakeIntensity = braking ? 3.2 : this.headlightsOn ? 0.95 : 0.25;
     for (const m of this.brakeMaterials) {
       m.emissiveIntensity = brakeIntensity;
     }
+    if (this.brakeGroundGlowMat) {
+      const targetGlow = braking ? 0.24 : this.headlightsOn ? 0.06 : 0.0;
+      this.brakeGroundGlowMat.opacity += (targetGlow - this.brakeGroundGlowMat.opacity) * Math.min(1, dt * 14);
+    }
     for (const m of this.reverseMaterials) {
       m.emissive.setHex(reversing ? 0xffffff : 0x000000);
       m.emissiveIntensity = reversing ? 2.4 : 0.0;
+    }
+
+    // 6) Physical Brake Rotor Thermal Model (heats under high-speed braking -> cherry-orange glow, cools by airflow)
+    const heatIn = brakeInput * Math.min(2.2, speedKmh / 90) * 0.68;
+    const coolOut = 0.13 + speedKmh * 0.0016;
+    this.brakeHeat = THREE.MathUtils.clamp(this.brakeHeat + (heatIn - coolOut) * dt, 0, 1);
+    const glow = THREE.MathUtils.smoothstep(this.brakeHeat, 0.16, 1.0);
+    for (const r of this.rotorMaterials) {
+      if (glow > 0.005) {
+        r.emissive.setRGB(1.0, 0.14 + 0.24 * glow, 0.015);
+        r.emissiveIntensity = glow * 2.4;
+      } else if (r.emissiveIntensity !== 0) {
+        r.emissive.setHex(0x000000);
+        r.emissiveIntensity = 0;
+      }
     }
   }
 }

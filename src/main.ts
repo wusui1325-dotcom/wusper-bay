@@ -42,7 +42,7 @@ async function bootstrap() {
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxDpr));
   renderer.setSize(window.innerWidth, window.innerHeight);
   renderer.outputColorSpace = THREE.SRGBColorSpace;
-  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMapping = THREE.AgXToneMapping;
   renderer.toneMappingExposure = LIGHTING_PRESETS[0].exposure;
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -55,23 +55,24 @@ async function bootstrap() {
   );
   scene.fog = fog;
 
-  // Crisp Directional Sun Light with tight car-following shadow frustum (1024 on mobile, 2048 desktop)
+  // High-density car-following Directional Sun Shadow frustum (24m span -> ~1.2cm desktop / 2.3cm mobile texels!)
   const shadowRes = isTouchDevice ? 1024 : 2048;
-  const shadowSpan = 42;
+  const shadowSpan = 24;
   const sunLight = new THREE.DirectionalLight(
     LIGHTING_PRESETS[0].sunColor,
     LIGHTING_PRESETS[0].sunIntensity
   );
   sunLight.castShadow = true;
   sunLight.shadow.mapSize.set(shadowRes, shadowRes);
-  sunLight.shadow.camera.near = 5;
-  sunLight.shadow.camera.far = 220;
+  sunLight.shadow.camera.near = 10;
+  sunLight.shadow.camera.far = 210;
   sunLight.shadow.camera.left = -shadowSpan;
   sunLight.shadow.camera.right = shadowSpan;
   sunLight.shadow.camera.top = shadowSpan;
   sunLight.shadow.camera.bottom = -shadowSpan;
-  sunLight.shadow.bias = -0.0004;
-  sunLight.shadow.normalBias = 0.025;
+  sunLight.shadow.bias = -0.0003;
+  sunLight.shadow.normalBias = 0.018;
+  sunLight.shadow.radius = 2.0;
   scene.add(sunLight);
   scene.add(sunLight.target);
 
@@ -125,6 +126,7 @@ async function bootstrap() {
     lightingIdx = ((idx % LIGHTING_PRESETS.length) + LIGHTING_PRESETS.length) % LIGHTING_PRESETS.length;
     const p = LIGHTING_PRESETS[lightingIdx];
     scene.background = provingGround.skyTextures[p.id];
+    scene.backgroundIntensity = p.id === 'golden' ? 0.94 : 0.96;
     scene.environment = provingGround.envMaps[p.id];
     scene.environmentIntensity = p.envIntensity;
 
@@ -138,6 +140,7 @@ async function bootstrap() {
     fog.near = p.fogNear;
     fog.far = p.fogFar;
     renderer.toneMappingExposure = p.exposure;
+    effects.setLighting(p.sunColor, p.fogColor, p.fogNear, p.fogFar, p.id === 'golden');
     lblTime.textContent = p.label;
   };
   applyLighting(0);
@@ -155,6 +158,7 @@ async function bootstrap() {
     // Exterior glass is solid black: hide interior meshes outside cockpit for huge GPU speed boost!
     const isCockpit = cameraRig.mode === 'cockpit';
     carModel.setInteriorVisible(isCockpit);
+    audio.setCockpitMode(isCockpit);
     hudRoot.classList.toggle('cockpit-mode', isCockpit);
     lblCamera.textContent = CAMERA_MODES[cameraRig.modeIndex].label;
   };
@@ -329,7 +333,10 @@ async function bootstrap() {
       suspOffsets,
       spinAngles,
       t.brakingLights,
-      t.reversingLights
+      t.reversingLights,
+      frameDt,
+      t.speedKmh,
+      t.brake
     );
 
     // 4) Camera, Effects, Dynamic Sun Shadow Frustum, & Audio
