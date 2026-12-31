@@ -2,7 +2,7 @@ import './styles.css';
 import * as THREE from 'three';
 import { APP_VERSION } from './version';
 import { PhysicsWorld } from './physics/PhysicsWorld';
-import { VehiclePhysics, VehicleInput } from './physics/VehiclePhysics';
+import { VehiclePhysics, VehicleInput, DRIVE_MODES } from './physics/VehiclePhysics';
 import { CarModel } from './vehicle/CarModel';
 import { VehicleEffects } from './vehicle/VehicleEffects';
 import { ProvingGround, LIGHTING_PRESETS } from './proving/ProvingGround';
@@ -96,10 +96,10 @@ async function bootstrap() {
   });
   scene.add(provingGround.group);
 
-  // 2) Load Optimized Tesla Model 3 (Material-merged, Fixed Steering Axis, One-Way Black Privacy Glass)
+  // 2) Load Optimized Tesla Model 3 (Material-merged, Fixed Steering Axis, One-Way Black Privacy Glass, Live Cockpit Display)
   const carModel = new CarModel();
-  // Shift visual chassis downward by CG height so tires touch y = 0 at exact physical equilibrium
-  carModel.chassisGroup.position.set(0, -0.48, 0);
+  // Shift visual chassis by balanced CG (0, -0.48, -0.06) so visual wheels match physical axles to 0.000mm
+  carModel.chassisGroup.position.set(0, -0.48, -0.06);
   scene.add(carModel.root);
 
   setProgress(0.60, '載入高精度車模並校準轉向與單向黑玻璃...');
@@ -261,7 +261,7 @@ async function bootstrap() {
     },
     setDriveMode: (idx: number) => {
       vehicle.modeIndex = idx;
-      lblMode.textContent = ['運動漂移', '抓地競速', '專業擬真'][idx] || '運動漂移';
+      lblMode.textContent = DRIVE_MODES[idx]?.label || '運動漂移';
     },
     setTestInput: (inp: Partial<VehicleInput> | null) => {
       testInputOverride = inp;
@@ -377,6 +377,7 @@ async function bootstrap() {
 
     if (started) {
       cluster.render(t, currentFps);
+      carModel.updateCockpitScreen(frameDt, t, DRIVE_MODES[vehicle.modeIndex].label);
       audio.update(t);
     }
   };

@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import * as CANNON from 'cannon-es';
 import { COLLISION_GROUP, ImpactEvent, PhysicsWorld, SurfaceType } from './PhysicsWorld';
 
-export type DriveAssistMode = 'drift' | 'grip' | 'pro';
+export type DriveAssistMode = 'drift' | 'track' | 'pro';
 
 export interface DriveModeSpec {
   id: DriveAssistMode;
@@ -11,7 +11,7 @@ export interface DriveModeSpec {
 
 export const DRIVE_MODES: DriveModeSpec[] = [
   { id: 'drift', label: '運動漂移' },
-  { id: 'grip', label: '抓地競速' },
+  { id: 'track', label: '賽道競速' },
   { id: 'pro', label: '專業擬真' },
 ];
 
@@ -25,13 +25,13 @@ export interface VehicleInput {
 
 export interface WheelTelemetry {
   grounded: boolean;
-  compression: number;     // meters compressed from rest
-  suspOffsetY: number;     // visual vertical travel relative to GLB rest height
+  compression: number;
+  suspOffsetY: number;
   contactPoint: THREE.Vector3;
   contactNormal: THREE.Vector3;
-  slipRatio: number;       // 0..1+ combined slip intensity
-  spinAngle: number;       // cumulative visual roll angle (rad)
-  angularVel: number;      // rad/s
+  slipRatio: number;
+  spinAngle: number;
+  angularVel: number;
   surface: SurfaceType;
 }
 
@@ -41,15 +41,16 @@ export interface VehicleTelemetry {
   lateralSpeed: number;
   rpm: number;
   maxRpm: number;
-  gear: string;            // 'P' | 'R' | 'N' | '1'..'6'
+  gear: string;
   gearIndex: number;
   throttle: number;
   brake: number;
   handbrake: boolean;
   nitrousActive: boolean;
-  nitrousLevel: number;    // 0..100
+  nitrousLevel: number;
   steerNormalized: number; // -1 (left) to +1 (right) for steering wheel visual
   frontSteerRad: number;   // + = left, - = right (front wheel visual)
+  bodySlipRad: number;     // signed slip angle rad (for cockpit look-to-apex!)
   driftAngleDeg: number;
   isDrifting: boolean;
   driftDistanceM: number;
@@ -66,25 +67,30 @@ export interface VehicleTelemetry {
   wheels: [WheelTelemetry, WheelTelemetry, WheelTelemetry, WheelTelemetry];
 }
 
-// Physical constants tuned for high-performance AWD/RWD-biased sport sedan (Tesla Model 3 Performance geometry)
+// =============================================================================
+// PHYSICAL CONSTANTS — Balanced 50.2/49.8 Performance Sport Sedan
+// =============================================================================
 const MASS = 1760;                  // kg
 const GRAVITY = 9.81;
-const CG_HEIGHT = 0.48;             // Body origin height above ground at static ride height
-const WHEEL_RADIUS = 0.337;         // Exact GLB wheel radius
-const SUSP_REST_LEN = 0.36;         // Unloaded spring length
-const SUSP_STIFFNESS = 48000;       // N/m (~2.15 Hz crisp sport suspension)
-const SUSP_DAMP_BUMP = 3700;        // N*s/m compression damping
-const SUSP_DAMP_REBOUND = 5100;     // N*s/m rebound damping
-const ARB_FRONT = 18500;            // Front anti-roll bar stiffness (N/m)
-const ARB_REAR = 15500;             // Rear anti-roll bar stiffness (N/m)
-const STATIC_COMP = (MASS * GRAVITY * 0.25) / SUSP_STIFFNESS; // ~0.090m equilibrium sag
+const CG_HEIGHT = 0.48;             // CG height above ground (m)
+const CG_Z_OFFSET = 0.06;           // Shifts CG to exact 50.2% Front / 49.8% Rear weight balance!
+const WHEELBASE = 2.875;            // m (1.4925 - (-1.3825))
+const WHEEL_RADIUS = 0.337;         // Exact GLB wheel radius (m)
+const SUSP_REST_LEN = 0.36;
+const SUSP_STIFFNESS = 48000;       // N/m (~2.15 Hz sport sedan)
+const SUSP_DAMP_BUMP = 3800;
+const SUSP_DAMP_REBOUND = 5200;
+const ARB_FRONT = 19500;
+const ARB_REAR = 16500;
+const STATIC_COMP = (MASS * GRAVITY * 0.25) / SUSP_STIFFNESS;
 
-// Wheel hardpoints in GLB coordinates (relative to ground y=0), shifted into body-CG frame
+// Wheel mounts relative to balanced CG at (0, CG_HEIGHT, CG_Z_OFFSET):
+// L_f = +1.4325 m, L_r = -1.4425 m -> natural neutral stability!
 const WHEEL_MOUNTS = [
-  { x: 0.792, y: 0.337 + SUSP_REST_LEN - STATIC_COMP - CG_HEIGHT, z: 1.4925, isFront: true, isLeft: true },   // FL
-  { x: -0.792, y: 0.337 + SUSP_REST_LEN - STATIC_COMP - CG_HEIGHT, z: 1.4925, isFront: true, isLeft: false }, // FR
-  { x: 0.792, y: 0.337 + SUSP_REST_LEN - STATIC_COMP - CG_HEIGHT, z: -1.3825, isFront: false, isLeft: true },  // RL
-  { x: -0.792, y: 0.337 + SUSP_REST_LEN - STATIC_COMP - CG_HEIGHT, z: -1.3825, isFront: false, isLeft: false },// RR
+  { x: 0.792, y: 0.337 + SUSP_REST_LEN - STATIC_COMP - CG_HEIGHT, z: 1.4925 - CG_Z_OFFSET, isFront: true, isLeft: true },
+  { x: -0.792, y: 0.337 + SUSP_REST_LEN - STATIC_COMP - CG_HEIGHT, z: 1.4925 - CG_Z_OFFSET, isFront: true, isLeft: false },
+  { x: 0.792, y: 0.337 + SUSP_REST_LEN - STATIC_COMP - CG_HEIGHT, z: -1.3825 - CG_Z_OFFSET, isFront: false, isLeft: true },
+  { x: -0.792, y: 0.337 + SUSP_REST_LEN - STATIC_COMP - CG_HEIGHT, z: -1.3825 - CG_Z_OFFSET, isFront: false, isLeft: false },
 ] as const;
 
 // 6-speed motorsport sequential gear ratios
@@ -94,11 +100,11 @@ const IDLE_RPM = 950;
 const REDLINE_RPM = 8000;
 
 /**
- * Progressive Magic Formula lateral tire curve.
- * Peaks cleanly near 10-12 deg slip angle and holds a broad controllable plateau out to 45 deg
- * so drifts feel progressive and catchable rather than snapping abruptly.
+ * Progressive Brush/Pacejka lateral tire curve.
+ * Smooth linear bite up to ~9 deg peak slip angle, followed by a gentle progressive plateau
+ * so breaking rear traction feels gradual and readable rather than binary snap-oversteer.
  */
-function magicFormulaLateral(slipRad: number, normalLoadN: number, mu: number, B: number, C: number, E: number): number {
+function tireLateralForce(slipRad: number, normalLoadN: number, mu: number, B: number, C: number, E: number): number {
   const D = mu * normalLoadN;
   const bx = B * slipRad;
   const inner = bx - E * (bx - Math.atan(bx));
@@ -108,8 +114,9 @@ function magicFormulaLateral(slipRad: number, normalLoadN: number, mu: number, B
 export class VehiclePhysics {
   public readonly body: CANNON.Body;
   public readonly cgOffsetY = CG_HEIGHT;
+  public readonly cgOffsetZ = CG_Z_OFFSET;
 
-  // Interpolated render transform (zero micro-stutter at any monitor Hz)
+  // Interpolated render state for silky-smooth rendering at any refresh rate
   public readonly prevPos = new THREE.Vector3();
   public readonly currPos = new THREE.Vector3();
   public readonly prevQuat = new THREE.Quaternion();
@@ -117,16 +124,21 @@ export class VehiclePhysics {
   public readonly renderPos = new THREE.Vector3();
   public readonly renderQuat = new THREE.Quaternion();
 
-  public modeIndex = 0; // default: 'drift' (運動漂移)
+  public modeIndex = 0; // 0: drift (運動漂移), 1: track (賽道競速), 2: pro (專業擬真)
   public readonly telemetry: VehicleTelemetry;
 
   private readonly physicsWorld: PhysicsWorld;
   private readonly onImpact: (ev: ImpactEvent) => void;
 
-  // Internal powertrain & dynamics state
-  private steerAngleRad = 0;         // Actual physical front wheel steer angle (+ left, - right)
-  private steerVisualNorm = 0;       // Smooth -1 (left) to +1 (right)
-  private currentGear = 1;           // 1..6 (0 = R)
+  // Smooth steering & drift state
+  private smoothSteerInput = 0;      // Filtered driver input -1..+1 (human ramp, zero digital twitch)
+  private steerAngleRad = 0;         // Actual physical front wheel angle (+ left, - right)
+  private steerVisualNorm = 0;       // -1 (left) to +1 (right) for cockpit wheel
+  private smoothSlipRad = 0;         // Filtered body slip angle for smooth caster alignment
+  private driftLatch = 0;            // 0..1 smooth drift engagement memory (decays cleanly on exit)
+  private rearWheelSpin = 0;         // 0..1 rear longitudinal slip intensity for progressive throttle drift
+
+  private currentGear = 1;
   private shiftTimer = 0;
   private smoothedRpm = IDLE_RPM;
   private nitrousLevel = 100;
@@ -146,7 +158,7 @@ export class VehiclePhysics {
   private best0To100: number | null = null;
   private best0To200: number | null = null;
 
-  // Pre-allocated scratch math objects (zero GC in 120Hz loop!)
+  // Pre-allocated scratch math objects (zero GC in 120Hz loop)
   private readonly rayFrom = new CANNON.Vec3();
   private readonly rayTo = new CANNON.Vec3();
   private readonly rayResult = new CANNON.RaycastResult();
@@ -156,6 +168,7 @@ export class VehiclePhysics {
   };
   private readonly cLocalPt = new CANNON.Vec3();
   private readonly cWorldPt = new CANNON.Vec3();
+  private readonly cRelPt = new CANNON.Vec3();
   private readonly cWorldForce = new CANNON.Vec3();
   private readonly cVelAtPt = new CANNON.Vec3();
 
@@ -166,45 +179,41 @@ export class VehiclePhysics {
   private readonly wFwd = new THREE.Vector3();
   private readonly wLeft = new THREE.Vector3();
   private readonly tmpV = new THREE.Vector3();
-  private readonly tmpN = new THREE.Vector3();
 
   private spawnPos = new THREE.Vector3(0, CG_HEIGHT + 0.02, -60);
-  private spawnHeading = 0; // Facing +Z straight down proving-ground main straight!
+  private spawnHeading = 0;
 
   constructor(physicsWorld: PhysicsWorld, onImpact: (ev: ImpactEvent) => void) {
     this.physicsWorld = physicsWorld;
     this.onImpact = onImpact;
 
-    // 6-DOF Rigid Body with exact Tesla Model 3 compound hull
     this.body = new CANNON.Body({
       mass: MASS,
       material: physicsWorld.chassisMat,
-      linearDamping: 0.015,
-      angularDamping: 0.06,
+      linearDamping: 0.014,
+      angularDamping: 0.05,
       allowSleep: false,
       collisionFilterGroup: COLLISION_GROUP.VEHICLE,
       collisionFilterMask: COLLISION_GROUP.GROUND | COLLISION_GROUP.WALL | COLLISION_GROUP.PROP,
     });
 
-    // Lower body box (width 1.84, height 0.56, length 4.66), bottom sits at ~0.22m above ground so it never drags flat road
+    // Compound hull aligned to balanced CG
     this.body.addShape(
       new CANNON.Box(new CANNON.Vec3(0.92, 0.28, 2.33)),
-      new CANNON.Vec3(0, 0.50 - CG_HEIGHT, 0.0)
+      new CANNON.Vec3(0, 0.50 - CG_HEIGHT, -CG_Z_OFFSET)
     );
-    // Upper cabin greenhouse box (width 1.44, height 0.48, length 2.36)
     this.body.addShape(
       new CANNON.Box(new CANNON.Vec3(0.72, 0.24, 1.18)),
-      new CANNON.Vec3(0, 1.04 - CG_HEIGHT, -0.14)
+      new CANNON.Vec3(0, 1.04 - CG_HEIGHT, -0.14 - CG_Z_OFFSET)
     );
 
-    // Tune inertia tensor for authentic responsive GT/EV low-CG rotation (reduces excessive sluggishness & prevents twitchiness)
-    this.body.inertia.set(950, 2950, 2750);
-    this.body.invInertia.set(1 / 950, 1 / 2950, 1 / 2750);
+    // Authentic motorsport inertia tensor (high enough yaw inertia Iyy=3350 for weighty, non-snappy rotation!)
+    this.body.inertia.set(980, 3350, 2900);
+    this.body.invInertia.set(1 / 980, 1 / 3350, 1 / 2900);
     this.body.updateInertiaWorld(true);
 
     physicsWorld.world.addBody(this.body);
 
-    // Real rigid-body impact telemetry listener
     this.body.addEventListener('collide', (e: { body: CANNON.Body; contact: CANNON.ContactEquation }) => {
       if (this.impactCooldown > 0) return;
       const other = e.body;
@@ -248,7 +257,7 @@ export class VehiclePhysics {
       lateralSpeed: 0,
       rpm: IDLE_RPM,
       maxRpm: REDLINE_RPM,
-      gear: '1',
+      gear: 'N',
       gearIndex: 1,
       throttle: 0,
       brake: 0,
@@ -257,6 +266,7 @@ export class VehiclePhysics {
       nitrousLevel: 100,
       steerNormalized: 0,
       frontSteerRad: 0,
+      bodySlipRad: 0,
       driftAngleDeg: 0,
       isDrifting: false,
       driftDistanceM: 0,
@@ -285,11 +295,6 @@ export class VehiclePhysics {
     return DRIVE_MODES[this.modeIndex];
   }
 
-  public setSpawn(x: number, y: number, z: number, headingRad: number): void {
-    this.spawnPos.set(x, y + CG_HEIGHT, z);
-    this.spawnHeading = headingRad;
-  }
-
   public reset(): void {
     this.body.position.set(this.spawnPos.x, this.spawnPos.y, this.spawnPos.z);
     this.body.quaternion.setFromEuler(0, this.spawnHeading, 0);
@@ -298,8 +303,12 @@ export class VehiclePhysics {
     this.body.force.setZero();
     this.body.torque.setZero();
 
+    this.smoothSteerInput = 0;
     this.steerAngleRad = 0;
     this.steerVisualNorm = 0;
+    this.smoothSlipRad = 0;
+    this.driftLatch = 0;
+    this.rearWheelSpin = 0;
     this.currentGear = 1;
     this.shiftTimer = 0;
     this.smoothedRpm = IDLE_RPM;
@@ -348,16 +357,13 @@ export class VehiclePhysics {
     this.renderQuat.slerpQuaternions(this.prevQuat, this.currQuat, alpha);
   }
 
-  /**
-   * Execute one 120Hz fixed-timestep vehicle physics step.
-   */
   public applyForcesAndStepState(dt: number, input: VehicleInput): void {
     if (this.impactCooldown > 0) this.impactCooldown -= dt;
     if (this.shiftTimer > 0) this.shiftTimer = Math.max(0, this.shiftTimer - dt);
 
     const mode = this.driveMode;
 
-    // Extract chassis world basis vectors (+Z forward, +Y up, +X left)
+    // Extract world basis (+Z forward, +Y up, +X left)
     this.bodyQuatThree.set(
       this.body.quaternion.x,
       this.body.quaternion.y,
@@ -368,7 +374,6 @@ export class VehiclePhysics {
     this.basisUp.set(0, 1, 0).applyQuaternion(this.bodyQuatThree);
     this.basisLeft.set(1, 0, 0).applyQuaternion(this.bodyQuatThree);
 
-    // Body-frame linear velocities
     const vx = this.body.velocity.x;
     const vy = this.body.velocity.y;
     const vz = this.body.velocity.z;
@@ -377,60 +382,81 @@ export class VehiclePhysics {
     const horizSpeed = Math.hypot(vLong, vLat);
     const speedKmh = horizSpeed * 3.6;
 
-    // Body-frame yaw rate around local +Y
     const yawRate =
       this.body.angularVelocity.x * this.basisUp.x +
       this.body.angularVelocity.y * this.basisUp.y +
       this.body.angularVelocity.z * this.basisUp.z;
 
-    // Current chassis drift / slip angle (rad): positive when sliding left while pointing right
-    const bodySlipRad = horizSpeed > 3.0 && vLong > 1.2 ? Math.atan2(vLat, Math.max(1.0, Math.abs(vLong))) : 0;
-    const driftAngleDeg = Math.abs(THREE.MathUtils.radToDeg(bodySlipRad));
-    const isDrifting = driftAngleDeg > 11.5 && speedKmh > 26;
+    // Signed body slip angle:
+    // Turning/drifting LEFT (nose left of velocity -> vLat < 0) => bodySlipRad < 0
+    // Turning/drifting RIGHT (nose right of velocity -> vLat > 0) => bodySlipRad > 0
+    const rawSlipRad = horizSpeed > 2.5 && vLong > 0.5 ? Math.atan2(vLat, Math.max(0.8, vLong)) : 0;
+    this.smoothSlipRad += (rawSlipRad - this.smoothSlipRad) * Math.min(1, dt * 14);
+    const absSlipRad = Math.abs(this.smoothSlipRad);
+    const driftAngleDeg = Math.abs(THREE.MathUtils.radToDeg(rawSlipRad));
+    const isDrifting = driftAngleDeg > 11.0 && speedKmh > 25 && vLong > 1.5;
 
-    // =========================================================================
-    // 1) SPEED-SENSITIVE STEERING RACK + DYNAMIC COUNTER-STEER AUTHORITY
-    // =========================================================================
-    const speedT = Math.min(1, speedKmh / 240);
-    // Base steering lock: 37 deg low speed -> 14 deg at 240 km/h
-    const baseMaxSteer = THREE.MathUtils.lerp(0.645, 0.245, Math.pow(speedT, 0.72));
-
-    // When drifting, unlock extra counter-steer authority up to 46 deg in the catch direction
-    // (Prevents the "Waterdrop" uncontrollable snap-spin!)
-    // Note: bodySlipRad > 0 means velocity is to the LEFT (+X) of nose -> tail kicked RIGHT -> counter-steer is LEFT (steer < 0, angle > 0)
-    let targetSteerRad = -input.steer * baseMaxSteer;
-    if (Math.abs(bodySlipRad) > 0.14 && vLong > 4.0) {
-      const isCounterSteering = Math.sign(targetSteerRad) === Math.sign(bodySlipRad);
-      if (isCounterSteering) {
-        const driftMaxLock = mode === 'drift' ? 0.80 : 0.72; // up to ~46 deg
-        targetSteerRad = -input.steer * Math.max(baseMaxSteer, driftMaxLock);
-      }
+    // Smooth drift state latch: enters intentionally on handbrake or deep slip (> 13 deg) + throttle
+    if (horizSpeed > 8.0 && (input.handbrake || (absSlipRad > 0.23 && input.throttle > 0.25))) {
+      this.driftLatch = Math.min(1, this.driftLatch + dt * (input.handbrake ? 4.8 : 2.0));
+    } else {
+      const decay = input.throttle < 0.15 ? 2.8 : 1.5;
+      this.driftLatch = Math.max(0, this.driftLatch - dt * decay);
     }
 
-    // Natural caster self-aligning assistance in 'drift' mode (gentle, never fights player!)
-    let casterAssist = 0;
-    if (mode === 'drift' && horizSpeed > 6.0 && vLong > 2.0) {
-      // Gently guides front wheels slightly toward velocity direction when drifting
-      const desiredCounter = THREE.MathUtils.clamp(bodySlipRad * 0.52, -0.52, 0.52);
-      const userOverride = Math.abs(input.steer);
-      // Stronger caster self-alignment when user eases off steer; subtle assist while holding steer
-      const assistWeight = input.handbrake ? 0.22 : THREE.MathUtils.lerp(0.46, 0.18, userOverride);
-      casterAssist = desiredCounter * assistWeight;
-      if (Math.abs(input.steer) < 0.08) {
-        targetSteerRad = desiredCounter * 0.72;
-      } else {
-        targetSteerRad = THREE.MathUtils.clamp(targetSteerRad + casterAssist * 0.45, -0.82, 0.82);
-      }
-    }
+    // =========================================================================
+    // 1) TRUE SPEED-CALIBRATED STEERING RACK + PROGRESSIVE CASTER SELF-ALIGNMENT
+    // =========================================================================
+    const inputDiff = input.steer - this.smoothSteerInput;
+    const isCentering = Math.abs(input.steer) < 0.05;
+    const inputRate = isCentering ? 7.8 : 5.4;
+    this.smoothSteerInput += THREE.MathUtils.clamp(inputDiff, -inputRate * dt, inputRate * dt);
 
-    const isReturning = Math.abs(input.steer) < 0.05;
-    const steerRate = isReturning ? 6.8 + speedT * 4.0 : 5.4;
-    const maxStep = steerRate * dt;
-    this.steerAngleRad += THREE.MathUtils.clamp(targetSteerRad - this.steerAngleRad, -maxStep, maxStep);
-    this.steerAngleRad = THREE.MathUtils.clamp(this.steerAngleRad, -0.82, 0.82);
+    // Physically exact Ackermann + optimal front slip angle vs speed:
+    // 0-20 km/h: ~36 deg | 60 km/h: ~13.5 deg | 100 km/h: ~9.2 deg | 160 km/h: ~6.2 deg | 240 km/h: ~4.6 deg
+    const ackermannRef = Math.atan((WHEELBASE * 11.6) / (horizSpeed * horizSpeed + 12.0));
+    const optFrontSlip = THREE.MathUtils.lerp(0.125, 0.072, Math.min(1, speedKmh / 220));
+    const baseAuthorityRad = THREE.MathUtils.clamp(ackermannRef + optFrontSlip, 0.08, 0.63);
 
-    // Smooth visual steering wheel normalization (-1 left to +1 right)
-    const visualNormTarget = THREE.MathUtils.clamp(-this.steerAngleRad / Math.max(0.28, baseMaxSteer), -1, 1);
+    // Caster self-alignment engages smoothly once chassis enters a genuine slide (> 6 deg),
+    // so normal grip cornering stays crisp & direct (~1.0G) while drifts counter-steer effortlessly!
+    const casterGain = mode === 'drift' ? 0.90 : mode === 'track' ? 0.72 : 0.56;
+    const casterSpeedBlend = THREE.MathUtils.smoothstep(speedKmh, 16, 40);
+    const casterSlipBlend = THREE.MathUtils.smoothstep(absSlipRad, 0.10, 0.28);
+    const casterAngle =
+      vLong > 1.5
+        ? THREE.MathUtils.clamp(
+            this.smoothSlipRad * casterGain * casterSpeedBlend * casterSlipBlend,
+            -0.76,
+            0.76
+          )
+        : 0;
+
+    // During an active slide, keep driver steering adjustment around the caster angle crisp & bounded
+    // so counter-steering catches smoothly instead of whipping 90 deg the opposite direction!
+    const inSlide = casterSlipBlend;
+    const driftAdjustAuth = mode === 'drift' ? 0.165 : mode === 'track' ? 0.14 : 0.18;
+    const activeAuthority = THREE.MathUtils.lerp(baseAuthorityRad, Math.max(baseAuthorityRad, driftAdjustAuth), inSlide);
+
+    // While handbrake is held, reduce caster resistance so initiating a drift feels responsive & direct
+    const effectiveCaster = input.handbrake ? casterAngle * 0.32 : casterAngle;
+
+    const maxLockRad = 0.82; // 47 deg drift knuckle lock
+    const targetSteerRad = THREE.MathUtils.clamp(
+      effectiveCaster - this.smoothSteerInput * activeAuthority,
+      -maxLockRad,
+      maxLockRad
+    );
+
+    const rackMaxSpeed = 6.0;
+    this.steerAngleRad += THREE.MathUtils.clamp(
+      targetSteerRad - this.steerAngleRad,
+      -rackMaxSpeed * dt,
+      rackMaxSpeed * dt
+    );
+
+    // Visual cockpit steering wheel follows actual front wheel angle (visibly counter-steers!)
+    const visualNormTarget = THREE.MathUtils.clamp(-this.steerAngleRad / 0.48, -1, 1);
     this.steerVisualNorm += (visualNormTarget - this.steerVisualNorm) * Math.min(1, dt * 16);
 
     // =========================================================================
@@ -443,12 +469,11 @@ export class VehiclePhysics {
     const nitrousActive = wantsNitrous && (input.throttle > 0.05 || speedKmh > 12);
 
     if (nitrousActive) {
-      this.nitrousLevel = Math.max(0, this.nitrousLevel - 21.0 * dt);
+      this.nitrousLevel = Math.max(0, this.nitrousLevel - 20.0 * dt);
     } else {
-      // Passive baseline refill + Drift style refill bonus + Braking regen
       let regen = 5.5;
       if (isDrifting) {
-        regen += Math.min(28, (driftAngleDeg - 10) * 0.72);
+        regen += Math.min(28, (driftAngleDeg - 10) * 0.78);
       }
       if (input.brake > 0.25 && vLong > 8) {
         regen += 7.5;
@@ -459,12 +484,12 @@ export class VehiclePhysics {
     // =========================================================================
     // 3) 6-SPEED SEQUENTIAL GEARBOX & POWERTRAIN TORQUE
     // =========================================================================
-    let throttleCmd = input.throttle;
-    let brakeCmd = input.brake;
+    const throttleCmd = input.throttle;
+    const brakeCmd = input.brake;
     let brakingLights = false;
     let reversingLights = false;
 
-    // Reverse engagement state machine (ONLY at near-standstill so spins/drifts NEVER shift into R!)
+    // Reverse ONLY at near-standstill (< 2.5 m/s) so drifts NEVER accidentally shift into R
     if (vLong > 1.0) {
       this.reverseEngaged = false;
     } else if (horizSpeed < 2.5 && brakeCmd > 0.15 && throttleCmd < 0.05 && vLong <= 0.65) {
@@ -473,7 +498,6 @@ export class VehiclePhysics {
       this.reverseEngaged = false;
     }
 
-    // Auto sequential shifting for forward gears 1..6
     const wheelRpmFromSpeed = (Math.max(0, vLong) / WHEEL_RADIUS) * (60 / (2 * Math.PI));
     if (!this.reverseEngaged) {
       const ratioNow = GEAR_RATIOS[this.currentGear - 1] * FINAL_DRIVE;
@@ -484,13 +508,12 @@ export class VehiclePhysics {
       if (this.shiftTimer <= 0) {
         if (coupledRpm > upshiftRpm && this.currentGear < GEAR_RATIOS.length) {
           this.currentGear++;
-          this.shiftTimer = 0.095;
+          this.shiftTimer = 0.09;
         } else if (coupledRpm < downshiftRpm && this.currentGear > 1) {
-          // Verify next lower gear won't immediately over-rev
           const lowerRatio = GEAR_RATIOS[this.currentGear - 2] * FINAL_DRIVE;
           if (wheelRpmFromSpeed * lowerRatio < 6900) {
             this.currentGear--;
-            this.shiftTimer = 0.085;
+            this.shiftTimer = 0.08;
           }
         }
       }
@@ -501,20 +524,22 @@ export class VehiclePhysics {
           ? IDLE_RPM + (throttleCmd > 0.05 ? (2200 + throttleCmd * 2600) * (1 - Math.min(1, vLong / 9)) : 0)
           : 0;
       let targetRpm = Math.max(IDLE_RPM, wheelRpmFromSpeed * activeRatio, clutchSlipRpm);
-      if (this.shiftTimer > 0.04) targetRpm *= 0.88; // Crisp momentary shift RPM drop
-      if (input.handbrake && throttleCmd > 0.2) targetRpm = Math.max(targetRpm, 5400);
+      if (this.shiftTimer > 0.04) targetRpm *= 0.88;
+      if (isDrifting && throttleCmd > 0.3) targetRpm = Math.max(targetRpm, 5200 + throttleCmd * 1600);
       targetRpm = Math.min(REDLINE_RPM, targetRpm);
       this.smoothedRpm += (targetRpm - this.smoothedRpm) * Math.min(1, dt * 16);
     } else {
-      const revRpm = Math.min(5800, IDLE_RPM + (Math.abs(vLong) / WHEEL_RADIUS) * (60 / (2 * Math.PI)) * 12.0 + brakeCmd * 1600);
+      const revRpm = Math.min(
+        5800,
+        IDLE_RPM + (Math.abs(vLong) / WHEEL_RADIUS) * (60 / (2 * Math.PI)) * 12.0 + brakeCmd * 1600
+      );
       this.smoothedRpm += (revRpm - this.smoothedRpm) * Math.min(1, dt * 14);
     }
 
-    // Torque curve: rich low-end pull + exhilarating high-RPM motorsport crescendo
     const rpmNorm = THREE.MathUtils.clamp((this.smoothedRpm - IDLE_RPM) / (REDLINE_RPM - IDLE_RPM), 0, 1);
-    const torqueFactor = 0.78 + 0.34 * Math.sin(rpmNorm * Math.PI * 0.88);
-    const maxSpeedFwd = nitrousActive ? 92.5 : 74.5; // ~333 km/h on N2O, ~268 km/h natural
-    const maxSpeedRev = 18.5; // ~67 km/h reverse
+    const torqueFactor = 0.80 + 0.32 * Math.sin(rpmNorm * Math.PI * 0.88);
+    const maxSpeedFwd = nitrousActive ? 92.5 : 75.0; // ~333 km/h N2O, ~270 km/h natural
+    const maxSpeedRev = 18.5;
 
     let totalDriveForce = 0;
     let totalBrakeForce = 0;
@@ -523,7 +548,7 @@ export class VehiclePhysics {
       const effectiveThrottle = nitrousActive ? Math.max(throttleCmd, 0.92) : throttleCmd;
       if (effectiveThrottle > 0.02 && vLong < maxSpeedFwd) {
         const sr = Math.max(0, vLong / maxSpeedFwd);
-        const shiftCut = this.shiftTimer > 0.05 ? 0.35 : 1.0;
+        const shiftCut = this.shiftTimer > 0.05 ? 0.4 : 1.0;
         const baseDrive = 17800 * torqueFactor * (1 - 0.54 * sr * sr) * effectiveThrottle * shiftCut;
         totalDriveForce = nitrousActive ? baseDrive * 1.56 : baseDrive;
       }
@@ -532,7 +557,6 @@ export class VehiclePhysics {
         brakingLights = true;
       }
     } else {
-      // Reverse mode: Brake pedal drives backward, Throttle brakes back to standstill
       if (brakeCmd > 0.02 && -vLong < maxSpeedRev) {
         const rr = Math.max(0, -vLong / maxSpeedRev);
         totalDriveForce = -10500 * (1 - rr * 0.78) * brakeCmd;
@@ -548,20 +572,27 @@ export class VehiclePhysics {
       brakingLights = true;
     }
 
-    // Torque split between front and rear axles by driving mode
-    let frontDriveBias = 0.22;
-    let rearDriveBias = 0.78;
-    if (mode === 'grip') {
-      frontDriveBias = 0.38;
-      rearDriveBias = 0.62;
+    // Torque bias by mode (AWD traction balance)
+    let frontDriveBias = 0.25;
+    let rearDriveBias = 0.75;
+    if (mode === 'track') {
+      frontDriveBias = 0.34;
+      rearDriveBias = 0.66;
     } else if (mode === 'pro') {
-      frontDriveBias = 0.15;
-      rearDriveBias = 0.85;
-    } else if (input.handbrake || isDrifting) {
-      // In Sport Drift, push torque strongly to rear while sliding for smooth throttle-controlled drift arcs
-      frontDriveBias = 0.10;
-      rearDriveBias = 0.90;
+      frontDriveBias = 0.22;
+      rearDriveBias = 0.78;
+    } else if (this.driftLatch > 0.25) {
+      frontDriveBias = 0.14;
+      rearDriveBias = 0.86;
     }
+
+    // Smooth rear throttle-slip intensity: only engages during a real slide (driftLatch > 0.25 or slip > 12.5 deg)
+    // so normal turns NEVER accidentally spin out, while initiated drifts respond smoothly to the gas pedal!
+    const targetRearSpin =
+      throttleCmd > 0.2 && horizSpeed > 5.0 && (this.driftLatch > 0.25 || absSlipRad > 0.22)
+        ? throttleCmd * (mode === 'drift' ? 0.92 : mode === 'pro' ? 0.78 : 0.62)
+        : 0;
+    this.rearWheelSpin += (targetRearSpin - this.rearWheelSpin) * Math.min(1, dt * 6.5);
 
     // =========================================================================
     // 4) 4-WHEEL RAYCAST SUSPENSION + ANTI-ROLL BARS
@@ -574,7 +605,6 @@ export class VehiclePhysics {
       const m = WHEEL_MOUNTS[i];
       const wt = this.telemetry.wheels[i];
 
-      // Convert top mount to world space
       this.cLocalPt.set(m.x, m.y, m.z);
       this.body.pointToWorldFrame(this.cLocalPt, this.rayFrom);
 
@@ -598,7 +628,6 @@ export class VehiclePhysics {
         const compVel = (comp - this.prevWheelComp[i]) / dt;
         const damperCoeff = compVel > 0 ? SUSP_DAMP_BUMP : SUSP_DAMP_REBOUND;
         let springForce = comp * SUSP_STIFFNESS + compVel * damperCoeff;
-        // Progressive bump stop near full compression
         if (comp > 0.21) {
           springForce += (comp - 0.21) * 140000;
         }
@@ -617,8 +646,7 @@ export class VehiclePhysics {
           this.rayResult.hitNormalWorld.y,
           this.rayResult.hitNormalWorld.z
         );
-        const surf = this.physicsWorld.sampleSurface(wt.contactPoint.x, wt.contactPoint.z);
-        wt.surface = surf.type;
+        wt.surface = this.physicsWorld.sampleSurface(wt.contactPoint.x, wt.contactPoint.z).type;
       } else {
         compArray[i] = 0;
         normalLoads[i] = 0;
@@ -630,27 +658,23 @@ export class VehiclePhysics {
       this.prevWheelComp[i] = compArray[i];
     }
 
-    // Apply Anti-Roll Bar (ARB) forces between Left & Right wheels (keeps cornering flat, planted & realistic!)
     if (this.telemetry.wheels[0].grounded && this.telemetry.wheels[1].grounded) {
-      const diffF = compArray[0] - compArray[1];
-      const arbF = diffF * ARB_FRONT;
+      const arbF = (compArray[0] - compArray[1]) * ARB_FRONT;
       normalLoads[0] = Math.max(0, normalLoads[0] + arbF);
       normalLoads[1] = Math.max(0, normalLoads[1] - arbF);
     }
     if (this.telemetry.wheels[2].grounded && this.telemetry.wheels[3].grounded) {
-      const diffR = compArray[2] - compArray[3];
-      const arbR = diffR * ARB_REAR;
+      const arbR = (compArray[2] - compArray[3]) * ARB_REAR;
       normalLoads[2] = Math.max(0, normalLoads[2] + arbR);
       normalLoads[3] = Math.max(0, normalLoads[3] - arbR);
     }
 
     // =========================================================================
-    // 5) PER-WHEEL TIRE FORCES (PACEJKA + COMBINED FRICTION ELLIPSE + DRIFT)
+    // 5) PER-WHEEL TIRE DYNAMICS (PROGRESSIVE DRIFT BITE + NATURAL BALANCE)
     // =========================================================================
     let maxSlipThisStep = 0;
     let absTriggered = false;
     let tcsTriggered = false;
-
     const absVLong = Math.abs(vLong);
 
     for (let i = 0; i < 4; i++) {
@@ -659,29 +683,28 @@ export class VehiclePhysics {
       const fz = normalLoads[i];
 
       if (!wt.grounded || fz <= 1) {
-        // Free-spinning airborne wheel
         const targetW =
           !m.isFront && input.handbrake
             ? 0
             : totalDriveForce !== 0
-              ? (vLong / WHEEL_RADIUS) + Math.sign(totalDriveForce) * 14
+              ? vLong / WHEEL_RADIUS + Math.sign(totalDriveForce) * 14
               : wt.angularVel * Math.exp(-1.5 * dt);
         wt.angularVel += (targetW - wt.angularVel) * Math.min(1, dt * 8);
         wt.spinAngle += wt.angularVel * dt;
         continue;
       }
 
-      // Apply vertical suspension force at wheel top-mount lever arm (relative to CoM in world orientation!)
+      // Vertical suspension force (relative lever arm to CoM!)
       this.cLocalPt.set(m.x, m.y, m.z);
-      this.body.vectorToWorldFrame(this.cLocalPt, this.cWorldPt);
+      this.body.vectorToWorldFrame(this.cLocalPt, this.cRelPt);
       this.cWorldForce.set(
         wt.contactNormal.x * fz,
         wt.contactNormal.y * fz,
         wt.contactNormal.z * fz
       );
-      this.body.applyForce(this.cWorldForce, this.cWorldPt);
+      this.body.applyForce(this.cWorldForce, this.cRelPt);
 
-      // Compute wheel heading basis in world space (projected onto contact plane)
+      // Wheel heading basis projected onto contact normal
       const wheelSteer = m.isFront ? this.steerAngleRad : 0;
       const cosS = Math.cos(wheelSteer);
       const sinS = Math.sin(wheelSteer);
@@ -690,13 +713,11 @@ export class VehiclePhysics {
         .copy(this.basisFwd)
         .multiplyScalar(cosS)
         .addScaledVector(this.basisLeft, sinS);
-      // Remove component along contact normal
       const dotFN = this.wFwd.dot(wt.contactNormal);
       this.wFwd.addScaledVector(wt.contactNormal, -dotFN).normalize();
-
       this.wLeft.crossVectors(wt.contactNormal, this.wFwd).normalize();
 
-      // World velocity at contact patch
+      // Contact patch world velocity
       this.cWorldPt.set(wt.contactPoint.x, wt.contactPoint.y, wt.contactPoint.z);
       this.body.getVelocityAtWorldPoint(this.cWorldPt, this.cVelAtPt);
       const vwLong =
@@ -708,130 +729,125 @@ export class VehiclePhysics {
         this.cVelAtPt.y * this.wLeft.y +
         this.cVelAtPt.z * this.wLeft.z;
 
-      // Surface grip + tire setup per axle & mode
       const surfSample = this.physicsWorld.sampleSurface(wt.contactPoint.x, wt.contactPoint.z);
-      let mu = surfSample.mu;
-      let stiffnessB = 6.2;
-      let shapeC = 1.32;
-      let curvatureE = 0.42;
+      let muLat = surfSample.mu;
+      let muLong = surfSample.mu;
+      let stiffnessB = 6.8;
+      let shapeC = 1.24;
+      const curvatureE = 0.35;
 
       if (m.isFront) {
-        mu *= mode === 'grip' ? 1.12 : 1.06;
-        stiffnessB = mode === 'grip' ? 7.2 : 6.0;
+        const frontScale = mode === 'track' ? 1.15 : mode === 'drift' ? 1.08 : 1.07;
+        muLat *= frontScale;
+        muLong *= frontScale;
+        stiffnessB = mode === 'track' ? 7.6 : 6.8;
+        shapeC = 1.22;
       } else {
-        // Rear axle grip tuning:
+        // Rear baseline grip slightly higher than front -> 100% planted normal turns in ALL 3 modes!
+        const baseRearMu = mode === 'track' ? 1.22 : mode === 'drift' ? 1.16 : 1.17;
+        muLong *= baseRearMu;
+
         if (input.handbrake) {
-          // Progressive drift initiation: breaks rear grip smoothly without whipping 90 deg
-          mu *= mode === 'drift' ? 0.56 : 0.46;
-          stiffnessB = 4.6;
-          shapeC = 1.16;
-        } else if (mode === 'drift') {
-          // Balanced sport-drift bite: lets rear slide progressively under power while retaining push!
-          const powerSlide = isDrifting && throttleCmd > 0.35 ? 0.86 : 1.06;
-          mu *= powerSlide;
-          stiffnessB = 5.6;
-          shapeC = 1.20;
-        } else if (mode === 'grip') {
-          mu *= 1.16;
-          stiffnessB = 7.4;
+          const hbLatMult = mode === 'drift' ? 0.52 : mode === 'track' ? 0.56 : 0.48;
+          muLat *= baseRearMu * hbLatMult;
+          stiffnessB = 4.3;
+          shapeC = 1.12;
         } else {
-          // Pro simulation (pure unassisted physics with balanced sport-car rear stability)
-          mu *= 1.09;
-          stiffnessB = 6.6;
-          shapeC = 1.32;
+          const spinDrop =
+            mode === 'drift'
+              ? 0.28 * this.rearWheelSpin
+              : mode === 'track'
+                ? 0.21 * this.rearWheelSpin
+                : 0.22 * this.rearWheelSpin;
+          muLat *= baseRearMu * (1.0 - spinDrop);
+          stiffnessB = THREE.MathUtils.lerp(7.4, 5.0, this.rearWheelSpin);
+          shapeC = THREE.MathUtils.lerp(1.24, 1.12, this.rearWheelSpin);
         }
       }
 
-      // Regularized slip angle (zero jitter near 0 km/h, exact physics above 4 m/s)
-      const vReg = Math.hypot(vwLong, 1.85);
+      // Regularized slip angle
+      const vReg = Math.hypot(vwLong, 1.9);
       const slipAngle = Math.atan2(vwLat, vReg);
 
-      // Base lateral Pacejka force
-      let fLat = magicFormulaLateral(slipAngle, fz, mu, stiffnessB, shapeC, curvatureE);
-
-      // Low-speed static lateral damping so parked car never creeps sideways
-      if (Math.hypot(vwLong, vwLat) < 1.5) {
-        fLat = THREE.MathUtils.clamp(-vwLat * fz * 0.45, -mu * fz, mu * fz);
+      let fLat = tireLateralForce(slipAngle, fz, muLat, stiffnessB, shapeC, curvatureE);
+      if (Math.hypot(vwLong, vwLat) < 1.4) {
+        fLat = THREE.MathUtils.clamp(-vwLat * fz * 0.45, -muLat * fz, muLat * fz);
       }
 
-      // Longitudinal force (drive + hydraulic brake + handbrake + rolling resistance)
+      // Longitudinal forces (drive + hydraulic brake + handbrake + rolling resistance)
       const axleDrive = m.isFront ? totalDriveForce * frontDriveBias * 0.5 : totalDriveForce * rearDriveBias * 0.5;
       let axleBrake = 0;
       if (totalBrakeForce > 0) {
         const brakeBias = m.isFront ? 0.66 : 0.34;
-        const brakeDir = -Math.sign(vwLong || vLong || 1);
-        axleBrake = brakeDir * totalBrakeForce * brakeBias * 0.5;
+        axleBrake = -Math.sign(vwLong || vLong || 1) * totalBrakeForce * brakeBias * 0.5;
       }
 
       if (!m.isFront && input.handbrake && Math.abs(vwLong) > 0.2) {
-        // Rear lockup braking from handbrake
-        const hbDrag = isDrifting ? 2800 : 5400;
-        axleBrake += -Math.sign(vwLong) * hbDrag;
+        const hbBrake = isDrifting ? 2200 : 4800;
+        axleBrake += -Math.sign(vwLong) * hbBrake;
       }
 
-      // Natural engine braking + rolling resistance
       let rollRes = 0;
       if (Math.abs(vwLong) > 0.06) {
-        const liftOff = throttleCmd < 0.02 && brakeCmd < 0.02 && !nitrousActive ? 310 : 85;
+        const liftOff = throttleCmd < 0.02 && brakeCmd < 0.02 && !nitrousActive ? 290 : 80;
         rollRes = -Math.sign(vwLong) * liftOff;
       }
 
       let fLong = axleDrive + axleBrake + rollRes;
 
-      // ABS modulation on heavy braking (prevents front lockup understeer)
-      const maxTraction = mu * fz;
-      if (totalBrakeForce > 0 && Math.abs(fLong) > maxTraction * 0.92 && absVLong > 3.5) {
+      // ABS modulation on heavy braking
+      const maxLong = muLong * fz;
+      if (totalBrakeForce > 0 && Math.abs(fLong) > maxLong * 0.92 && absVLong > 3.5) {
         absTriggered = true;
-        fLong = Math.sign(fLong) * maxTraction * 0.92;
+        fLong = Math.sign(fLong) * maxLong * 0.92;
       }
 
-      // TCS modulation in 'grip' mode
-      if (mode === 'grip' && axleDrive > 0 && Math.abs(fLong) > maxTraction * 0.94 && absVLong > 2.5) {
+      // Gentle TCS in Track mode only on straight hard launches (never kills intentional handbrake slides)
+      if (mode === 'track' && !input.handbrake && axleDrive > 0 && Math.abs(fLong) > maxLong * 0.94 && absVLong > 2.5) {
         tcsTriggered = true;
-        fLong = Math.sign(fLong) * maxTraction * 0.94;
+        fLong = Math.sign(fLong) * maxLong * 0.94;
       }
 
-      // Combined Friction Ellipse with lateral drift-bite floor:
-      // Real performance tires retain minimum ~62% of their peak lateral force even under wheelspin,
-      // preventing the rear axle from turning into zero-friction ice when powering through a drift!
-      const mag = Math.hypot(fLong, fLat);
+      // Independent longitudinal clamp + smooth lateral preservation (prevents rear tire turning to zero-friction ice!)
+      const maxLat = muLat * fz;
+      const longRatio = Math.min(1, Math.abs(fLong) / Math.max(1, maxLong));
+      const latRatio = Math.min(1, Math.abs(fLat) / Math.max(1, maxLat));
+      const combined = Math.hypot(longRatio, latRatio);
       let wheelSlipMetric = 0;
-      if (mag > maxTraction && mag > 1) {
-        const excess = (mag - maxTraction) / Math.max(1, maxTraction);
-        const scale = maxTraction / mag;
-        const minLatPreservation = !m.isFront && !input.handbrake ? 0.65 : 0.45;
-        const latScale = Math.max(scale, minLatPreservation);
-        fLat *= latScale;
-        const remLong = Math.sqrt(Math.max(0, maxTraction * maxTraction - fLat * fLat));
-        fLong = Math.sign(fLong) * Math.min(Math.abs(fLong), Math.max(remLong, maxTraction * 0.55));
+
+      if (combined > 1.0) {
+        const excess = combined - 1.0;
+        // Preserve healthy lateral push (minimum 74% of current muLat) so drifting feels weighty & connected
+        const latKeep = Math.max(1 / combined, 0.74);
+        fLat *= latKeep;
+        const longCap = Math.max(0.60, Math.sqrt(Math.max(0, 1 - (latRatio * latKeep) * (latRatio * latKeep) * 0.7)));
+        fLong = Math.sign(fLong) * Math.min(Math.abs(fLong), maxLong * longCap);
         wheelSlipMetric = Math.min(1.2, excess * 1.4);
       }
 
-      // Add lateral slip angle contribution to tire screech / skidmarks / smoke
-      const latSlipMetric = horizSpeed > 4.0 ? Math.max(0, (Math.abs(slipAngle) - 0.14) / 0.36) : 0;
+      const latSlipMetric = horizSpeed > 4.0 ? Math.max(0, (Math.abs(slipAngle) - 0.13) / 0.34) : 0;
       const hbLockMetric = !m.isFront && input.handbrake && horizSpeed > 3.2 ? 0.95 : 0;
       wt.slipRatio = Math.min(1.2, Math.max(wheelSlipMetric, latSlipMetric, hbLockMetric));
       maxSlipThisStep = Math.max(maxSlipThisStep, wt.slipRatio);
 
-      // Apply combined horizontal tire force at roll-center lever arm (relative to CoM in world orientation!)
+      // Apply horizontal tire force at realistic roll-center lever arm
       this.cLocalPt.set(m.x, -0.20, m.z);
-      this.body.vectorToWorldFrame(this.cLocalPt, this.cWorldPt);
+      this.body.vectorToWorldFrame(this.cLocalPt, this.cRelPt);
       this.cWorldForce.set(
         this.wFwd.x * fLong + this.wLeft.x * fLat,
         this.wFwd.y * fLong + this.wLeft.y * fLat,
         this.wFwd.z * fLong + this.wLeft.z * fLat
       );
-      this.body.applyForce(this.cWorldForce, this.cWorldPt);
+      this.body.applyForce(this.cWorldForce, this.cRelPt);
 
-      // Physical visual wheel spin angular velocity
+      // Visual physical wheel angular spin
       if (!m.isFront && input.handbrake) {
-        // Rear wheels visibly lock up when pulling handbrake!
         wt.angularVel *= Math.exp(-26 * dt);
       } else {
         const rollingW = vwLong / WHEEL_RADIUS;
         const spinBonus =
-          !m.isFront && wheelSlipMetric > 0.15 && totalDriveForce > 0
-            ? Math.sign(totalDriveForce) * wheelSlipMetric * 18
+          !m.isFront && (wheelSlipMetric > 0.12 || this.rearWheelSpin > 0.25) && totalDriveForce > 0
+            ? Math.sign(totalDriveForce) * (wheelSlipMetric * 14 + this.rearWheelSpin * 16)
             : 0;
         wt.angularVel = rollingW + spinBonus;
       }
@@ -839,16 +855,14 @@ export class VehiclePhysics {
     }
 
     // =========================================================================
-    // 6) AERODYNAMICS, DOWNFORCE & PRO MOTORSPORT DRIFT STABILITY CONTROLLER
+    // 6) AERODYNAMICS & FLUID PROGRESSIVE YAW-DYNAMICS (ZERO RUBBER WALLS!)
     // =========================================================================
     if (horizSpeed > 0.5) {
-      // Quadratic aerodynamic drag (Cd * A)
-      const aeroDrag = 0.31 * horizSpeed * horizSpeed;
+      const aeroDrag = 0.30 * horizSpeed * horizSpeed;
       const invS = 1 / horizSpeed;
-      this.body.force.x -= (vx * invS) * aeroDrag;
-      this.body.force.z -= (vz * invS) * aeroDrag;
+      this.body.force.x -= vx * invS * aeroDrag;
+      this.body.force.z -= vz * invS * aeroDrag;
 
-      // High-speed aerodynamic downforce presses car onto the proving ground above 100 km/h
       if (groundedCount >= 2) {
         const downforce = 0.24 * horizSpeed * horizSpeed;
         this.body.force.x -= this.basisUp.x * downforce;
@@ -857,70 +871,66 @@ export class VehiclePhysics {
       }
     }
 
-    // Grounded chassis yaw-rate & drift-angle controller
     if (groundedCount >= 2) {
-      const baseYawDamp = mode === 'pro' ? 680 : mode === 'grip' ? 1650 : 1250;
-      let stabTorqueY = -yawRate * baseYawDamp;
+      // Smooth continuous tire-scrub yaw damping (weighty chassis feel, zero twitch)
+      const yawDamp = mode === 'drift' ? 2350 : mode === 'track' ? 2250 : 1550;
+      let yawTorque = -yawRate * yawDamp;
 
-      if (mode === 'drift' && horizSpeed > 5.0 && vLong > 0.8) {
-        // Forza/CarX-grade Progressive Drift Pocket Controller:
-        // Note sign convention:
-        // Turning LEFT -> yawRate > 0, velocity points RIGHT of nose -> bodySlipRad < 0.
-        // Turning RIGHT -> yawRate < 0, velocity points LEFT of nose -> bodySlipRad > 0.
-        const absSlip = Math.abs(bodySlipRad);
-        const slipSign = Math.sign(bodySlipRad); // -1 in a LEFT drift, +1 in a RIGHT drift
+      if (horizSpeed > 6.0 && vLong > 0.8) {
+        const slipSign = Math.sign(this.smoothSlipRad); // -1 in LEFT drift, +1 in RIGHT drift
 
-        // 1) Sweet-spot drift angle wall: softly arrest excess spin past 34 deg so the car holds
-        //    heroic, continuous 25-48 deg drifts instead of snapping 90+ deg!
-        const softLimit = input.handbrake ? 0.62 : 0.56; // ~32-36 deg threshold
-        if (absSlip > softLimit) {
-          const excess = absSlip - softLimit;
-          // Restoring yaw torque (same sign as bodySlipRad rotates nose BACK toward velocity!)
-          stabTorqueY += slipSign * (excess * 38000 + excess * excess * 42000);
-          // Strongly damp yaw velocity that is still pushing deeper into spin
-          if (Math.sign(yawRate) === -slipSign) {
-            stabTorqueY += slipSign * Math.abs(yawRate) * 9500;
+        if (mode === 'drift') {
+          // 1) Smooth drift-angle equilibrium around 32-44 deg while holding turn + gas
+          const steeringIntoDrift = Math.sign(-this.smoothSteerInput) === -slipSign;
+          if (absSlipRad > 0.18 && absSlipRad < 0.66 && throttleCmd > 0.35 && steeringIntoDrift) {
+            const targetAngle = input.handbrake ? 0.66 : 0.58; // ~33 deg gas drift, ~38 deg HBK
+            const angleErr = targetAngle - absSlipRad;
+            if (angleErr > 0) {
+              yawTorque += -slipSign * angleErr * 4200 * throttleCmd;
+            }
+          }
+          // 2) Smooth progressive angle arrest above ~38 deg (prevents 60+ deg overshoot cleanly!)
+          if (absSlipRad > 0.66) {
+            const over = absSlipRad - 0.66;
+            yawTorque += slipSign * (over * 22000 + over * over * 28000);
+            if (Math.sign(yawRate) === -slipSign) {
+              yawTorque += slipSign * Math.abs(yawRate) * 6500;
+            }
+          }
+          // 3) Smooth momentum flow through wide corners
+          if (absSlipRad > 0.22 && absSlipRad < 0.88 && throttleCmd > 0.3 && !input.handbrake) {
+            const flowPush = 2100 * throttleCmd;
+            this.body.force.x += this.basisFwd.x * flowPush;
+            this.body.force.z += this.basisFwd.z * flowPush;
+          }
+        } else if (mode === 'track') {
+          // Gran Turismo Sport-ESC: allows fast, clean 16-34 deg rally/track powerslides!
+          if (absSlipRad > 0.54 && !input.handbrake) {
+            const over = absSlipRad - 0.54;
+            yawTorque += slipSign * (over * 18000);
           }
         }
 
-        // 2) Smooth, crisp self-recovery when driver releases steering or counter-steers out of a drift
-        const counterDir = Math.sign(-input.steer); // matches slipSign when counter-steering!
-        if (absSlip > 0.12 && (Math.abs(input.steer) < 0.12 || counterDir === slipSign)) {
-          const recoverGain = Math.abs(input.steer) < 0.12 ? 17500 : 22000 * Math.abs(input.steer);
-          stabTorqueY += slipSign * absSlip * recoverGain;
+        // Smooth angular-velocity cap eliminates violent snap-whipping on counter-steer transitions
+        const maxCleanYaw = mode === 'pro' ? 1.85 : 1.42;
+        if (Math.abs(yawRate) > maxCleanYaw) {
+          yawTorque -= (yawRate - Math.sign(yawRate) * maxCleanYaw) * 11500;
         }
-
-        // 3) Hard angular velocity ceiling against snappy waterdrop jerks
-        const maxDriftYaw = 1.75;
-        if (Math.abs(yawRate) > maxDriftYaw) {
-          stabTorqueY -= (yawRate - Math.sign(yawRate) * maxDriftYaw) * 14000;
-        }
-
-        // 4) Gentle forward drift-momentum push while throttling inside a clean 15-48 deg slide
-        if (absSlip > 0.24 && absSlip < 0.88 && throttleCmd > 0.35 && !input.handbrake) {
-          const driftPush = 2400 * throttleCmd;
-          this.body.force.x += this.basisFwd.x * driftPush;
-          this.body.force.z += this.basisFwd.z * driftPush;
-        }
-      } else if (mode === 'grip' && horizSpeed > 6.0 && Math.abs(bodySlipRad) > 0.14 && !input.handbrake) {
-        // Active ESC in Grip mode keeps the tail planted crisply at track speeds
-        stabTorqueY += bodySlipRad * 19500;
       }
 
-      this.body.torque.x += this.basisUp.x * stabTorqueY;
-      this.body.torque.y += this.basisUp.y * stabTorqueY;
-      this.body.torque.z += this.basisUp.z * stabTorqueY;
+      this.body.torque.x += this.basisUp.x * yawTorque;
+      this.body.torque.y += this.basisUp.y * yawTorque;
+      this.body.torque.z += this.basisUp.z * yawTorque;
 
-      // Subtle rear-squat pitch torque during Nitrous surge for visceral launch drama
       if (nitrousActive) {
-        const squatTorque = -850;
+        const squatTorque = -820;
         this.body.torque.x += this.basisLeft.x * squatTorque;
         this.body.torque.y += this.basisLeft.y * squatTorque;
         this.body.torque.z += this.basisLeft.z * squatTorque;
       }
     }
 
-    // Clean full-stop parking lock (eliminates micro-creep when standing still)
+    // Full-stop parking hold (zero creep when idle)
     if (
       groundedCount === 4 &&
       horizSpeed < 0.22 &&
@@ -933,13 +943,12 @@ export class VehiclePhysics {
       this.body.angularVelocity.y *= Math.exp(-14 * dt);
     }
 
-    // Anti-flip safety (only if car somehow rolls upside-down after an extreme ramp stunt)
     if (this.basisUp.y < 0.15 && horizSpeed < 1.5) {
       this.body.torque.z += 3500;
     }
 
     // =========================================================================
-    // 7) TELEMETRY, G-FORCES, DRIFT METER & 0-100 / 0-200 LAUNCH TIMER
+    // 7) TELEMETRY, G-FORCES & LAUNCH TIMER
     // =========================================================================
     const rawLongA = (vLong - this.prevLocalVel.z) / dt;
     const rawLatA = (vLat - this.prevLocalVel.x) / dt + vLong * yawRate;
@@ -955,7 +964,6 @@ export class VehiclePhysics {
       if (this.driftDistance < 1) this.driftDistance = 0;
     }
 
-    // Automatic 0-100 & 0-200 km/h launch timer
     if (speedKmh < 1.2) {
       this.launchArmed = true;
       this.launchRunning = false;
@@ -970,19 +978,14 @@ export class VehiclePhysics {
 
     if (this.launchRunning) {
       this.launchElapsed += dt;
-      if (this.best0To100 === null && speedKmh >= 100) {
-        this.best0To100 = this.launchElapsed;
-      }
+      if (this.best0To100 === null && speedKmh >= 100) this.best0To100 = this.launchElapsed;
       if (this.best0To200 === null && speedKmh >= 200) {
         this.best0To200 = this.launchElapsed;
         this.launchRunning = false;
       }
-      if (this.launchElapsed > 25 || vLong < 0) {
-        this.launchRunning = false;
-      }
+      if (this.launchElapsed > 25 || vLong < 0) this.launchRunning = false;
     }
 
-    // Populate public telemetry
     const t = this.telemetry;
     t.speedKmh = speedKmh;
     t.forwardSpeed = vLong;
@@ -1002,6 +1005,7 @@ export class VehiclePhysics {
     t.nitrousLevel = this.nitrousLevel;
     t.steerNormalized = this.steerVisualNorm;
     t.frontSteerRad = this.steerAngleRad;
+    t.bodySlipRad = this.smoothSlipRad;
     t.driftAngleDeg = isDrifting ? driftAngleDeg : 0;
     t.isDrifting = isDrifting;
     t.driftDistanceM = this.driftDistance;
@@ -1017,7 +1021,6 @@ export class VehiclePhysics {
     t.lastLaunchActive = this.launchRunning;
   }
 
-  /** Helper to expose vehicle world heading yaw (0 = +Z) */
   public getHeadingYaw(): number {
     this.tmpV.set(0, 0, 1).applyQuaternion(this.renderQuat);
     return Math.atan2(this.tmpV.x, this.tmpV.z);

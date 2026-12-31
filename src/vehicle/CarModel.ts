@@ -61,6 +61,25 @@ const INTERIOR_NAME_REGEX =
 
 const WINDOW_GLASS_MATS = new Set(['wind', 'roof', 'rearglass', 'glass']);
 
+import { VehicleTelemetry } from '../physics/VehiclePhysics';
+
+const FROZEN_SCREEN_STICKER_REGEX =
+  /^Touchscreen_(Navigation|Map_|Blue_Route|Position|Status_|Lane_Markers|Car_|Speed_Zero|Top_|Control_|Battery_)/i;
+
+const CABIN_MATTE_MATS = new Set([
+  'dash',
+  'leather',
+  'leatherside',
+  'carpet',
+  'softblack',
+  'wood',
+  'woodline',
+  'wheelleather',
+  'felt',
+  'piping',
+  'stitch',
+]);
+
 function stripToPosNormal(src: THREE.BufferGeometry): THREE.BufferGeometry {
   const g = src.index ? src.toNonIndexed() : src.clone();
   const out = new THREE.BufferGeometry();
@@ -95,6 +114,12 @@ export class CarModel {
   private headLedMaterials: THREE.MeshStandardMaterial[] = [];
   private headLightL: THREE.SpotLight;
   private headLightR: THREE.SpotLight;
+
+  // Live Tesla in-dash Central Touchscreen display (updated only in cockpit view!)
+  private dashCanvas: HTMLCanvasElement | null = null;
+  private dashCtx: CanvasRenderingContext2D | null = null;
+  private dashTex: THREE.CanvasTexture | null = null;
+  private dashRefreshTimer = 0;
 
   public paintIndex = 0;
   public headlightsOn = false;
@@ -345,8 +370,18 @@ export class CarModel {
         mat.roughness = 0.05;
         mat.envMapIntensity = 1.6;
         mat.depthWrite = false;
-      } else if (mName === 'chrome' || mName === 'silver' || mName === 'alloy' || mName === 'mirror') {
+      } else if (mName === 'mirror') {
+        // Sleek dark auto-dimming automotive mirror glass (never flat bright grey!)
+        mat.color.setHex(0x181f28);
+        mat.metalness = 0.92;
+        mat.roughness = 0.05;
+        mat.envMapIntensity = 1.3;
+      } else if (mName === 'chrome' || mName === 'silver' || mName === 'alloy') {
         mat.envMapIntensity = 1.5;
+      } else if (CABIN_MATTE_MATS.has(mName)) {
+        // Rich shaded cabin tone so interior doesn't look washed out under bright sky IBL
+        mat.envMapIntensity = 0.30;
+        mat.roughness = Math.max(mat.roughness, 0.72);
       } else if (mName === 'red' || mName === 'redcore') {
         mat.emissive = new THREE.Color(0xd61e24);
         mat.emissiveIntensity = 0.35;
@@ -356,10 +391,11 @@ export class CarModel {
         mat.emissiveIntensity = 0.65;
         this.headLedMaterials.push(mat);
       } else if (mName === 'ambient') {
-        // Tone down interior trim strip to grounded matte warm-white (zero neon!)
-        mat.color.setHex(0xb8bec7);
+        // Grounded matte aluminum accent strip (zero neon)
+        mat.color.setHex(0x98a1ac);
         mat.emissive = new THREE.Color(0x000000);
         mat.emissiveIntensity = 0;
+        mat.envMapIntensity = 0.35;
       } else if (isReverse) {
         mat.emissive = new THREE.Color(0x000000);
         mat.emissiveIntensity = 0;
@@ -400,6 +436,11 @@ export class CarModel {
       const matName = (origMat.name || '').toLowerCase();
       const meshName = mesh.name || '';
 
+      // Skip frozen static "0 km/h" screen stickers (replaced by our live Tesla motorsport display!)
+      if (FROZEN_SCREEN_STICKER_REGEX.test(meshName)) {
+        return;
+      }
+
       // 1) Check if part of any Wheel
       let wheelKey: 'fl' | 'fr' | 'rl' | 'rr' | null = null;
       if (isDescendantOf(mesh, wheelNodes.get('Wheel_FL')?.node)) wheelKey = 'fl';
@@ -424,7 +465,7 @@ export class CarModel {
         return;
       }
 
-      // 3) Check if Cabin Window Glass -> One-Way Privacy Glass (Exterior Black FrontSide + Interior Clear BackSide)
+      // 3) Check if Cabin Window Glass -> One-Way Privacy Glass
       if (WINDOW_GLASS_MATS.has(matName)) {
         const gExt = stripToPosNormal(mesh.geometry);
         gExt.applyMatrix4(mesh.matrixWorld);
@@ -443,6 +484,10 @@ export class CarModel {
 
       const g = stripToPosNormal(mesh.geometry);
       g.applyMatrix4(mesh.matrixWorld);
+      // Raise rearview mirror assembly cleanly under roof header so it never sits mid-windshield
+      if (/^Rearview_Mirror/i.test(meshName)) {
+        g.translate(0, 0.085, 0.02);
+      }
       const prepared = prepareMaterial(origMat, meshName);
 
       if (isInterior) {
@@ -462,7 +507,7 @@ export class CarModel {
         }
         if (!merged) continue;
         const m = new THREE.Mesh(merged, mat);
-        m.castShadow = false; // Handled by ultra-fast 80-tri shadow proxy hull
+        m.castShadow = false;
         m.receiveShadow = receiveShadow;
         if (mat.transparent) m.renderOrder = 2;
         target.add(m);
@@ -479,7 +524,9 @@ export class CarModel {
     flushBuckets(wheelBuckets.rl, this.wheels.rl.spinGroup, true);
     flushBuckets(wheelBuckets.rr, this.wheels.rr.spinGroup, true);
 
-    // Dispose raw unmerged geometries
+    // Mount live real-time telemetry CanvasTexture flush inside Tesla Central_Touchscreen bezel
+    this.buildLiveTouchscreen();
+
     rawScene.traverse((obj) => {
       if ((obj as THREE.Mesh).isMesh) {
         (obj as THREE.Mesh).geometry?.dispose();
@@ -487,10 +534,129 @@ export class CarModel {
     });
     draco.dispose();
 
-    // Start with exterior camera visibility (interior culled behind opaque black glass)
     this.setInteriorVisible(false);
     this.applyPaint(this.paintIndex);
     this.setHeadlights(false);
+  }
+
+  private buildLiveTouchscreen(): void {
+    this.dashCanvas = document.createElement('canvas');
+    this.dashCanvas.width = 384;
+    this.dashCanvas.height = 224;
+    this.dashCtx = this.dashCanvas.getContext('2d')!;
+    this.dashTex = new THREE.CanvasTexture(this.dashCanvas);
+    this.dashTex.colorSpace = THREE.SRGBColorSpace;
+
+    const screenGeo = new THREE.PlaneGeometry(0.328, 0.194);
+    const screenMat = new THREE.MeshBasicMaterial({
+      map: this.dashTex,
+      toneMapped: false,
+    });
+    const screenMesh = new THREE.Mesh(screenGeo, screenMat);
+    // Exact flush alignment to Touchscreen_Display bounds X:[-0.168,0.169] Y:[0.695,0.896] Z:[0.462,0.498]
+    screenMesh.position.set(0.0, 0.796, 0.476);
+    screenMesh.rotation.order = 'YXZ';
+    screenMesh.rotation.set(0.177, Math.PI, 0);
+    this.interiorGroup.add(screenMesh);
+  }
+
+  public updateCockpitScreen(dt: number, t: VehicleTelemetry, modeLabel: string): void {
+    if (!this.interiorVisible || !this.dashCtx || !this.dashTex) return;
+    this.dashRefreshTimer += dt;
+    if (this.dashRefreshTimer < 0.045) return; // ~22 Hz crisp in-dash telemetry refresh
+    this.dashRefreshTimer = 0;
+
+    const ctx = this.dashCtx;
+    const W = 384;
+    const H = 224;
+
+    // Matte dark OEM slate surface
+    ctx.fillStyle = '#12161c';
+    ctx.fillRect(0, 0, W, H);
+
+    // Top status divider
+    ctx.fillStyle = '#1a2029';
+    ctx.fillRect(0, 0, W, 30);
+    ctx.font = '600 12px "Inter", sans-serif';
+    ctx.fillStyle = '#9aa6b5';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('TRACK TELEMETRY', 14, 15);
+    ctx.textAlign = 'right';
+    ctx.fillStyle = '#e0e6ee';
+    ctx.fillText(modeLabel, W - 14, 15);
+
+    // Left column: Speed & Gear (Tesla driver-side cluster zone!)
+    ctx.textAlign = 'left';
+    ctx.font = '700 66px "Barlow", "Inter", sans-serif';
+    ctx.fillStyle = '#f4f7fa';
+    ctx.fillText(String(Math.round(t.speedKmh)), 18, 92);
+
+    ctx.font = '600 13px "Inter", sans-serif';
+    ctx.fillStyle = '#8b97a6';
+    ctx.fillText('KM/H', 22, 134);
+
+    // Gear badge
+    ctx.beginPath();
+    ctx.roundRect(142, 62, 46, 46, 8);
+    ctx.fillStyle = t.gear === 'R' ? '#b8352b' : 'rgba(255,255,255,0.1)';
+    ctx.fill();
+    ctx.textAlign = 'center';
+    ctx.font = '700 28px "Barlow", "Inter", sans-serif';
+    ctx.fillStyle = '#f4f7fa';
+    ctx.fillText(t.gear, 165, 86);
+
+    // Linear RPM Tachometer bar across lower section
+    const barX = 18;
+    const barY = 162;
+    const barW = W - 36;
+    const barH = 14;
+    ctx.fillStyle = 'rgba(255,255,255,0.1)';
+    ctx.beginPath();
+    ctx.roundRect(barX, barY, barW, barH, 4);
+    ctx.fill();
+
+    const rpmNorm = Math.max(0, Math.min(1, t.rpm / t.maxRpm));
+    ctx.fillStyle = rpmNorm > 0.87 ? '#c9382b' : t.nitrousActive ? '#3b88d4' : '#dde3ec';
+    ctx.beginPath();
+    ctx.roundRect(barX, barY, Math.max(6, barW * rpmNorm), barH, 4);
+    ctx.fill();
+
+    // Right column: N2O, G-Force & Drift Angle
+    ctx.textAlign = 'left';
+    ctx.font = '600 12px "JetBrains Mono", monospace';
+    ctx.fillStyle = '#6da9de';
+    ctx.fillText(`N2O  ${Math.round(t.nitrousLevel)}%`, 220, 62);
+
+    ctx.fillStyle = 'rgba(255,255,255,0.12)';
+    ctx.fillRect(220, 74, 144, 8);
+    ctx.fillStyle = t.nitrousActive ? '#e6effa' : '#2f7ec7';
+    ctx.fillRect(220, 74, 144 * Math.max(0, Math.min(1, t.nitrousLevel / 100)), 8);
+
+    const totalG = Math.hypot(t.latG, t.longG);
+    ctx.fillStyle = '#c8d2de';
+    ctx.fillText(`FORCE  ${totalG.toFixed(2)} G`, 220, 108);
+
+    ctx.fillStyle = t.isDrifting ? '#d99926' : '#8b97a6';
+    ctx.fillText(
+      t.isDrifting ? `DRIFT  ${Math.round(t.driftAngleDeg)} DEG` : `SLIP   0 DEG`,
+      220,
+      134
+    );
+
+    // Bottom status row (RPM numeric + 0-100)
+    ctx.font = '600 12px "JetBrains Mono", monospace';
+    ctx.fillStyle = '#9aa6b5';
+    ctx.textAlign = 'left';
+    ctx.fillText(`${Math.round(t.rpm)} RPM`, 18, 198);
+    ctx.textAlign = 'right';
+    ctx.fillText(
+      t.zeroTo100 !== null ? `0-100  ${t.zeroTo100.toFixed(2)}s` : '0-100  --.--s',
+      W - 18,
+      198
+    );
+
+    this.dashTex.needsUpdate = true;
   }
 
   public setInteriorVisible(visible: boolean): void {

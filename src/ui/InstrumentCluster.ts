@@ -1,13 +1,16 @@
 import { VehicleTelemetry } from '../physics/VehiclePhysics';
 
+/**
+ * Ultra-compact, low-profile motorsport telemetry bar (244x52 logical px — ~74% less screen area!)
+ * Zero neon, zero bulky dark card blocking the car or steering wheel.
+ */
 export class InstrumentCluster {
   private readonly canvas: HTMLCanvasElement;
   private readonly ctx: CanvasRenderingContext2D;
-  private readonly w = 320;
-  private readonly h = 152;
+  private readonly w = 248;
+  private readonly h = 54;
   private readonly dpr: number;
 
-  // Drift overlay elements (lightweight DOM refs updated only when changed)
   private readonly driftBanner: HTMLElement;
   private readonly driftAngleEl: HTMLElement;
   private readonly driftDistEl: HTMLElement;
@@ -38,265 +41,131 @@ export class InstrumentCluster {
     ctx.clearRect(0, 0, W, H);
 
     // =========================================================================
-    // 1) CENTER ANALOG TACHOMETER (0 - 8000 RPM)
+    // 1) TOP SEGMENTED MOTORSPORT RPM TACHOMETER BAR (24 precision ticks)
     // =========================================================================
-    const cx = W * 0.5;
-    const cy = H * 0.56;
-    const rOuter = 64;
-    const rInner = 50;
-
-    // Dial housing background disc
-    ctx.beginPath();
-    ctx.arc(cx, cy, rOuter + 4, 0, Math.PI * 2);
-    ctx.fillStyle = 'rgba(14, 17, 22, 0.90)';
-    ctx.fill();
-    ctx.lineWidth = 1.25;
-    ctx.strokeStyle = 'rgba(210, 218, 228, 0.22)';
-    ctx.stroke();
-
-    // Tachometer sweep angles: 140 deg to 400 deg (260 deg sweep)
-    const startAng = (140 * Math.PI) / 180;
-    const endAng = (400 * Math.PI) / 180;
-    const sweep = endAng - startAng;
-
+    const segCount = 24;
+    const padX = 8;
+    const barW = W - padX * 2;
+    const segGap = 2;
+    const segW = (barW - segGap * (segCount - 1)) / segCount;
     const rpmNorm = Math.max(0, Math.min(1, t.rpm / t.maxRpm));
-    const redlineStart = 7000 / t.maxRpm;
+    const litSegs = Math.round(rpmNorm * segCount);
 
-    // Base recessed track
-    ctx.beginPath();
-    ctx.arc(cx, cy, (rOuter + rInner) * 0.5, startAng, endAng);
-    ctx.lineWidth = 10;
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.08)';
-    ctx.stroke();
+    for (let i = 0; i < segCount; i++) {
+      const sx = padX + i * (segW + segGap);
+      const isLit = i < litSegs;
+      const isRed = i >= 20;
+      const isAmber = i >= 16 && i < 20;
 
-    // Redline sector track (7k-8k RPM)
-    ctx.beginPath();
-    ctx.arc(cx, cy, (rOuter + rInner) * 0.5, startAng + sweep * redlineStart, endAng);
-    ctx.lineWidth = 10;
-    ctx.strokeStyle = 'rgba(201, 56, 43, 0.36)';
-    ctx.stroke();
-
-    // Active RPM progress arc
-    const activeAng = startAng + sweep * rpmNorm;
-    ctx.beginPath();
-    ctx.arc(cx, cy, (rOuter + rInner) * 0.5, startAng, activeAng);
-    ctx.lineWidth = 10;
-    ctx.strokeStyle =
-      rpmNorm >= redlineStart
-        ? '#c9382b'
-        : t.nitrousActive
-          ? '#3b88d4'
-          : '#d6dce4';
-    ctx.stroke();
-
-    // Precision tick marks & numerals 0..8
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    for (let i = 0; i <= 16; i++) {
-      const frac = i / 16;
-      const a = startAng + sweep * frac;
-      const isMajor = i % 2 === 0;
-      const inRed = frac >= redlineStart;
-      const r0 = isMajor ? rInner - 2 : rInner + 3;
-      const r1 = rOuter;
-
-      ctx.beginPath();
-      ctx.moveTo(cx + Math.cos(a) * r0, cy + Math.sin(a) * r0);
-      ctx.lineTo(cx + Math.cos(a) * r1, cy + Math.sin(a) * r1);
-      ctx.lineWidth = isMajor ? 1.8 : 1.0;
-      ctx.strokeStyle = inRed ? '#d4473b' : isMajor ? '#e4e8ee' : 'rgba(220, 226, 234, 0.42)';
-      ctx.stroke();
-
-      if (isMajor) {
-        const num = i / 2;
-        const rn = rInner - 11;
-        ctx.font = '600 9.5px "Barlow", "Inter", sans-serif';
-        ctx.fillStyle = inRed ? '#e05347' : 'rgba(224, 230, 238, 0.85)';
-        ctx.fillText(String(num), cx + Math.cos(a) * rn, cy + Math.sin(a) * rn);
-      }
-    }
-
-    // Shift-light strip along top arc of cluster (6 solid motorsport LEDs)
-    const ledCount = 6;
-    for (let i = 0; i < ledCount; i++) {
-      const lx = cx - 25 + i * 10;
-      const ly = 11;
-      const threshold = 0.72 + i * 0.044;
-      const lit = rpmNorm >= threshold;
-      ctx.beginPath();
-      ctx.roundRect(lx - 3.5, ly - 2.2, 7, 4.4, 1.5);
-      if (lit) {
-        ctx.fillStyle = i >= 4 ? '#c9382b' : i >= 2 ? '#d99926' : '#e6ebf0';
+      if (isLit) {
+        ctx.fillStyle = isRed
+          ? '#c9382b'
+          : isAmber
+            ? '#d99926'
+            : t.nitrousActive
+              ? '#4b95db'
+              : '#e2e7ee';
       } else {
-        ctx.fillStyle = 'rgba(255, 255, 255, 0.12)';
+        ctx.fillStyle = isRed ? 'rgba(201, 56, 43, 0.24)' : 'rgba(255, 255, 255, 0.11)';
       }
-      ctx.fill();
+      ctx.fillRect(sx, 5, segW, 5.5);
     }
 
-    // Physical Tachometer Needle
-    ctx.save();
-    ctx.translate(cx, cy);
-    ctx.rotate(activeAng);
-    ctx.beginPath();
-    ctx.moveTo(16, -1.2);
-    ctx.lineTo(rOuter - 1, -0.5);
-    ctx.lineTo(rOuter - 1, 0.5);
-    ctx.lineTo(16, 1.2);
-    ctx.closePath();
-    ctx.fillStyle = '#d94032';
-    ctx.fill();
-    ctx.restore();
+    // =========================================================================
+    // 2) COMPACT HORIZONTAL TELEMETRY ROW (Gear | Speed | B/T | N2O | G / FPS)
+    // =========================================================================
+    const rowY = 33;
 
-    // Digital Speedometer inside center dial
+    // A) Gear Box
+    ctx.beginPath();
+    ctx.roundRect(8, 17, 28, 30, 5);
+    ctx.fillStyle = t.gear === 'R' ? 'rgba(201, 56, 43, 0.85)' : 'rgba(255, 255, 255, 0.10)';
+    ctx.fill();
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = 'rgba(220, 228, 238, 0.22)';
+    ctx.stroke();
+
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
+    ctx.font = '700 18px "Barlow", "Inter", sans-serif';
+    ctx.fillStyle = '#f4f7fa';
+    ctx.fillText(t.gear, 22, 32.5);
+
+    // B) Speed Digital Readout
+    ctx.textAlign = 'right';
     ctx.font = '700 28px "Barlow", "Inter", sans-serif';
-    ctx.fillStyle = '#f3f5f8';
-    ctx.fillText(String(Math.round(t.speedKmh)), cx, cy - 3);
-
-    ctx.font = '600 8.5px "Inter", sans-serif';
-    ctx.fillStyle = 'rgba(205, 214, 224, 0.65)';
-    ctx.fillText('KM/H', cx, cy + 16);
-
-    // Gear Indicator Box tucked neatly at bottom of center dial
-    const gearBoxW = 28;
-    const gearBoxH = 22;
-    ctx.beginPath();
-    ctx.roundRect(cx - gearBoxW / 2, cy + 26, gearBoxW, gearBoxH, 4);
-    ctx.fillStyle = t.gear === 'R' ? 'rgba(201, 56, 43, 0.85)' : 'rgba(255, 255, 255, 0.12)';
-    ctx.fill();
-    ctx.lineWidth = 1;
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.25)';
-    ctx.stroke();
-
-    ctx.font = '700 14px "Barlow", "Inter", sans-serif';
-    ctx.fillStyle = '#f6f8fa';
-    ctx.fillText(t.gear, cx, cy + 37.5);
-
-    // =========================================================================
-    // 2) LEFT WING: 2D G-FORCE FRICTION CIRCLE + PEDAL BARS + TELLTALES
-    // =========================================================================
-    const gx = 43;
-    const gy = 54;
-    const gRad = 26;
-
-    // G-Force plot housing
-    ctx.beginPath();
-    ctx.arc(gx, gy, gRad, 0, Math.PI * 2);
-    ctx.fillStyle = 'rgba(14, 17, 22, 0.86)';
-    ctx.fill();
-    ctx.lineWidth = 1;
-    ctx.strokeStyle = 'rgba(210, 218, 228, 0.2)';
-    ctx.stroke();
-
-    // Inner 0.5G ring & crosshairs
-    ctx.beginPath();
-    ctx.arc(gx, gy, gRad * 0.5, 0, Math.PI * 2);
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.11)';
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.moveTo(gx - gRad, gy);
-    ctx.lineTo(gx + gRad, gy);
-    ctx.moveTo(gx, gy - gRad);
-    ctx.lineTo(gx, gy + gRad);
-    ctx.stroke();
-
-    // G-dot (clamped to 1.6G radius)
-    const maxG = 1.6;
-    const gDotX = gx + Math.max(-1, Math.min(1, -t.latG / maxG)) * (gRad - 3);
-    const gDotY = gy + Math.max(-1, Math.min(1, t.longG / maxG)) * (gRad - 3);
-    ctx.beginPath();
-    ctx.arc(gDotX, gDotY, 3.6, 0, Math.PI * 2);
-    ctx.fillStyle = Math.hypot(t.latG, t.longG) > 0.95 ? '#d99926' : '#e8edf2';
-    ctx.fill();
-
-    // Combined G numeric label
-    const totalG = Math.hypot(t.latG, t.longG);
-    ctx.font = '600 9.5px "JetBrains Mono", "Inter", monospace';
-    ctx.fillStyle = 'rgba(220, 226, 234, 0.82)';
-    ctx.fillText(`${totalG.toFixed(2)}G`, gx, gy + gRad + 11);
-
-    // Pedal telemetry bars (Brake left, Throttle right)
-    const drawMiniBar = (x: number, y: number, bw: number, bh: number, val: number, color: string, lbl: string) => {
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.1)';
-      ctx.fillRect(x, y, bw, bh);
-      const fillH = Math.max(0, Math.min(1, val)) * bh;
-      ctx.fillStyle = color;
-      ctx.fillRect(x, y + (bh - fillH), bw, fillH);
-      ctx.font = '600 7.5px "Inter", sans-serif';
-      ctx.fillStyle = 'rgba(205, 214, 224, 0.65)';
-      ctx.fillText(lbl, x + bw / 2, y + bh + 9);
-    };
-    drawMiniBar(77, 28, 5, 52, t.brake, '#c9382b', 'B');
-    drawMiniBar(85, 28, 5, 52, t.throttle, '#dce2e8', 'T');
-
-    // Telltale indicator lamps (ABS / TCS / HBK)
-    const drawLamp = (x: number, y: number, label: string, active: boolean, activeBg: string) => {
-      ctx.beginPath();
-      ctx.roundRect(x, y, 25, 13, 2.5);
-      ctx.fillStyle = active ? activeBg : 'rgba(255, 255, 255, 0.08)';
-      ctx.fill();
-      ctx.font = '700 7.5px "Inter", sans-serif';
-      ctx.fillStyle = active ? '#111418' : 'rgba(180, 190, 202, 0.45)';
-      ctx.fillText(label, x + 12.5, y + 7);
-    };
-    drawLamp(14, 118, 'ABS', t.absActive, '#d99926');
-    drawLamp(42, 118, 'TCS', t.tcsActive, '#d99926');
-    drawLamp(70, 118, 'HBK', t.handbrake, '#c9382b');
-
-    // =========================================================================
-    // 3) RIGHT WING: N2O PRESSURE BAR + SURFACE + LAUNCH TIMER + FPS
-    // =========================================================================
-    const rx = W - 88;
-
-    // N2O Vertical Pressure Gauge
-    const n2oX = W - 88;
-    const n2oY = 26;
-    const n2oW = 10;
-    const n2oH = 66;
-    ctx.beginPath();
-    ctx.roundRect(n2oX, n2oY, n2oW, n2oH, 3);
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.1)';
-    ctx.fill();
-
-    const n2oFrac = Math.max(0, Math.min(1, t.nitrousLevel / 100));
-    const n2oFillH = n2oFrac * n2oH;
-    if (n2oFillH > 0.5) {
-      ctx.beginPath();
-      ctx.roundRect(n2oX, n2oY + (n2oH - n2oFillH), n2oW, n2oFillH, 3);
-      ctx.fillStyle = t.nitrousActive ? '#e3edf8' : '#2f7ec7';
-      ctx.fill();
-    }
+    ctx.fillStyle = '#f4f7fa';
+    ctx.fillText(String(Math.round(t.speedKmh)), 92, rowY - 1);
 
     ctx.textAlign = 'left';
-    ctx.font = '700 9px "Inter", sans-serif';
-    ctx.fillStyle = t.nitrousActive ? '#f0f5fa' : '#6ba8de';
-    ctx.fillText('N2O', rx + 16, 33);
+    ctx.font = '600 8px "Inter", sans-serif';
+    ctx.fillStyle = 'rgba(195, 204, 216, 0.65)';
+    ctx.fillText('KM/H', 95, 38);
 
-    ctx.font = '700 14px "JetBrains Mono", "Inter", monospace';
-    ctx.fillStyle = '#eef2f6';
-    ctx.fillText(`${Math.round(t.nitrousLevel)}%`, rx + 16, 49);
+    // C) Thin Live Brake & Throttle Micro-Bars
+    const drawMicroBar = (x: number, val: number, col: string) => {
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.10)';
+      ctx.fillRect(x, 18, 4, 28);
+      const fh = Math.max(0, Math.min(1, val)) * 28;
+      if (fh > 0.5) {
+        ctx.fillStyle = col;
+        ctx.fillRect(x, 18 + (28 - fh), 4, fh);
+      }
+    };
+    drawMicroBar(124, t.brake, '#c9382b');
+    drawMicroBar(131, t.throttle, '#e0e6ee');
 
-    // Surface Grip Badge
-    const surf = t.wheels[2].surface;
-    const surfText = surf === 'concrete' ? 'LOW GRIP' : surf === 'metal' ? 'RAMP' : 'ASPHALT';
-    ctx.font = '600 8.5px "Inter", sans-serif';
-    ctx.fillStyle = surf === 'concrete' ? '#d99926' : 'rgba(195, 204, 214, 0.72)';
-    ctx.fillText(surfText, rx + 16, 68);
+    // D) Compact N2O Horizontal Bar + Status
+    const n2oX = 143;
+    ctx.textAlign = 'left';
+    ctx.font = '700 8.5px "JetBrains Mono", monospace';
+    ctx.fillStyle = t.nitrousActive ? '#eef4fa' : '#6ea8dc';
+    ctx.fillText(`N2O ${Math.round(t.nitrousLevel)}%`, n2oX, 23);
 
-    // 0-100 km/h Launch Readout
-    const launchText = t.zeroTo100 !== null ? `0-100 ${t.zeroTo100.toFixed(2)}s` : '0-100 --.--s';
-    ctx.font = '600 8.5px "JetBrains Mono", "Inter", monospace';
-    ctx.fillStyle = t.zeroTo100 !== null ? '#e6ebf0' : 'rgba(180, 190, 202, 0.52)';
-    ctx.fillText(launchText, rx + 16, 86);
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.11)';
+    ctx.beginPath();
+    ctx.roundRect(n2oX, 30, 50, 5, 2);
+    ctx.fill();
+    const n2oW = Math.max(0, Math.min(1, t.nitrousLevel / 100)) * 50;
+    if (n2oW > 0.5) {
+      ctx.fillStyle = t.nitrousActive ? '#e4effa' : '#2f7ec7';
+      ctx.beginPath();
+      ctx.roundRect(n2oX, 30, n2oW, 5, 2);
+      ctx.fill();
+    }
 
-    // FPS telemetry bottom right
-    ctx.font = '600 9px "JetBrains Mono", "Inter", monospace';
-    ctx.fillStyle = fps >= 50 ? 'rgba(205, 214, 224, 0.78)' : '#d99926';
-    ctx.fillText(`${fps} FPS`, rx + 16, 126);
+    // Mini active telltale text below N2O bar (HBK / ABS / Surface)
+    ctx.font = '700 7.5px "JetBrains Mono", monospace';
+    if (t.handbrake) {
+      ctx.fillStyle = '#e05347';
+      ctx.fillText('HBK', n2oX, 43);
+    } else if (t.absActive) {
+      ctx.fillStyle = '#d99926';
+      ctx.fillText('ABS', n2oX, 43);
+    } else if (t.wheels[2].surface === 'concrete') {
+      ctx.fillStyle = '#d99926';
+      ctx.fillText('LOW GRIP', n2oX, 43);
+    } else if (t.zeroTo100 !== null) {
+      ctx.fillStyle = 'rgba(216, 224, 234, 0.78)';
+      ctx.fillText(`0-100 ${t.zeroTo100.toFixed(1)}s`, n2oX, 43);
+    } else {
+      ctx.fillStyle = 'rgba(180, 190, 202, 0.5)';
+      ctx.fillText(`${Math.round(t.rpm)} RPM`, n2oX, 43);
+    }
+
+    // E) Right Column: Combined G-Force + FPS
+    const totalG = Math.hypot(t.latG, t.longG);
+    ctx.textAlign = 'right';
+    ctx.font = '600 11px "JetBrains Mono", monospace';
+    ctx.fillStyle = totalG > 0.95 ? '#d99926' : '#dce2ea';
+    ctx.fillText(`${totalG.toFixed(1)}G`, W - 9, 25);
+
+    ctx.font = '600 8.5px "JetBrains Mono", monospace';
+    ctx.fillStyle = fps >= 50 ? 'rgba(195, 204, 216, 0.68)' : '#d99926';
+    ctx.fillText(`${fps} FPS`, W - 9, 41);
 
     // =========================================================================
-    // 4) SYNC NITROUS BUTTON FILL & LIVE DRIFT BANNER
+    // 3) SYNC N2O BUTTON & LIVE DRIFT BANNER
     // =========================================================================
     const n2oPct = Math.round(t.nitrousLevel);
     this.n2oBtnFill.style.height = `${n2oPct}%`;

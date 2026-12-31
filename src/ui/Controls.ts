@@ -320,6 +320,24 @@ export class Controls {
       this.layoutIndex = (this.layoutIndex + 1) % STEER_LAYOUTS.length;
       this.applySteerLayout();
     });
+
+    const settingsBtn = document.getElementById('btn-settings');
+    const settingsDrawer = document.getElementById('settings-drawer');
+    if (settingsBtn && settingsDrawer) {
+      settingsBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        cb.onUserGesture();
+        const open = settingsDrawer.classList.toggle('hidden');
+        settingsBtn.classList.toggle('active', !open);
+      });
+      // Close drawer automatically when touching driving canvas
+      document.getElementById('game-canvas')?.addEventListener('pointerdown', () => {
+        if (!settingsDrawer.classList.contains('hidden')) {
+          settingsDrawer.classList.add('hidden');
+          settingsBtn.classList.remove('active');
+        }
+      });
+    }
   }
 
   public getInput(): VehicleInput {
