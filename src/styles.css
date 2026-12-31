@@ -377,6 +377,7 @@ body,
 
 /* --- LEFT: STEERING CLUSTER --- */
 .steer-cluster {
+  grid-column: 1;
   justify-self: start;
   pointer-events: auto;
   display: flex;
@@ -532,15 +533,25 @@ body,
   height: 54px;
 }
 
-/* In Cockpit view, the car's own live Tesla touchscreen is active: keep bottom strip ultra-subtle & clear of wheel! */
+/* In Cockpit view, dock the slim strip cleanly to the TOP-CENTER visor (over the roof header)
+   so 100% of the steering wheel, airbag, spokes, and Tesla emblem are completely unobstructed! */
 .hud-root.cockpit-mode .cluster-shell {
-  transform: scale(0.86);
-  transform-origin: bottom center;
-  opacity: 0.72;
+  position: fixed;
+  top: var(--safe-top);
+  left: 50%;
+  transform: translateX(-50%) scale(0.84);
+  transform-origin: top center;
+  opacity: 0.88;
+  z-index: 22;
+}
+
+.hud-root.cockpit-mode .drift-banner {
+  top: 56px;
 }
 
 /* --- RIGHT: HANDBRAKE + N2O + PEDALS --- */
 .pedal-cluster {
+  grid-column: 3;
   justify-self: end;
   pointer-events: auto;
   display: flex;
@@ -761,6 +772,14 @@ body,
 
   .drift-banner {
     top: 48px;
+  }
+
+  .hud-root.cockpit-mode .cluster-shell {
+    top: calc(var(--safe-top) + 40px);
+  }
+
+  .hud-root.cockpit-mode .drift-banner {
+    top: calc(var(--safe-top) + 92px);
   }
 
   .hud-bottom-deck {

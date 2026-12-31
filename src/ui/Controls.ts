@@ -6,7 +6,6 @@ export interface ControlCallbacks {
   onUserGesture: () => void;
   onCycleCamera: () => void;
   onSelectCameraIndex: (idx: number) => void;
-  onCycleDriveMode: () => void;
   onCycleLighting: () => void;
   onCyclePaint: () => void;
   onToggleLights: () => void;
@@ -97,7 +96,6 @@ export class Controls {
       }
       if (!e.repeat) {
         if (k === 'KeyC') cb.onCycleCamera();
-        else if (k === 'KeyM') cb.onCycleDriveMode();
         else if (k === 'KeyT') cb.onCycleLighting();
         else if (k === 'KeyP') cb.onCyclePaint();
         else if (k === 'KeyL') cb.onToggleLights();
@@ -309,7 +307,6 @@ export class Controls {
     };
 
     click('btn-camera', cb.onCycleCamera);
-    click('btn-mode', cb.onCycleDriveMode);
     click('btn-time', cb.onCycleLighting);
     click('btn-paint', cb.onCyclePaint);
     click('btn-lights', cb.onToggleLights);

@@ -2,7 +2,7 @@ import './styles.css';
 import * as THREE from 'three';
 import { APP_VERSION } from './version';
 import { PhysicsWorld } from './physics/PhysicsWorld';
-import { VehiclePhysics, VehicleInput, DRIVE_MODES } from './physics/VehiclePhysics';
+import { VehiclePhysics, VehicleInput } from './physics/VehiclePhysics';
 import { CarModel } from './vehicle/CarModel';
 import { VehicleEffects } from './vehicle/VehicleEffects';
 import { ProvingGround, LIGHTING_PRESETS } from './proving/ProvingGround';
@@ -145,7 +145,6 @@ async function bootstrap() {
   // HUD & Controls wiring
   const cluster = new InstrumentCluster();
   const lblCamera = document.getElementById('lbl-camera')!;
-  const lblMode = document.getElementById('lbl-mode')!;
   const lblPaint = document.getElementById('lbl-paint')!;
   const paintSwatch = document.getElementById('paint-swatch')!;
   const btnLights = document.getElementById('btn-lights')!;
@@ -172,10 +171,6 @@ async function bootstrap() {
         cameraRig.modeIndex = idx;
         syncCameraVisibility();
       }
-    },
-    onCycleDriveMode: () => {
-      const m = vehicle.cycleDriveMode();
-      lblMode.textContent = m.label;
     },
     onCycleLighting: () => applyLighting(lightingIdx + 1),
     onCyclePaint: () => {
@@ -258,10 +253,6 @@ async function bootstrap() {
     setCamera: (id: 'chase' | 'drift' | 'hood' | 'cockpit' | 'orbit') => {
       cameraRig.setModeById(id);
       syncCameraVisibility();
-    },
-    setDriveMode: (idx: number) => {
-      vehicle.modeIndex = idx;
-      lblMode.textContent = DRIVE_MODES[idx]?.label || '運動漂移';
     },
     setTestInput: (inp: Partial<VehicleInput> | null) => {
       testInputOverride = inp;
@@ -377,7 +368,7 @@ async function bootstrap() {
 
     if (started) {
       cluster.render(t, currentFps);
-      carModel.updateCockpitScreen(frameDt, t, DRIVE_MODES[vehicle.modeIndex].label);
+      carModel.updateCockpitScreen(frameDt, t);
       audio.update(t);
     }
   };

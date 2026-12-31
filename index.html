@@ -22,10 +22,10 @@
       <div class="loading-card">
         <div class="brand-row">
           <span class="brand-eyebrow">VEHICLE DYNAMICS PROVING GROUND</span>
-          <span class="version-pill app-version">v2.1.0</span>
+          <span class="version-pill app-version">v2.2.0</span>
         </div>
         <h1 class="brand-title">WUSPER BAY</h1>
-        <p class="brand-sub">專業車輛物理測試場 · 120Hz 四輪懸吊與自校準反打漂移</p>
+        <p class="brand-sub">專業車輛物理測試場 · 120Hz 四輪懸吊與全速域運動漂移</p>
         <div class="progress-track">
           <div id="loading-bar" class="progress-fill"></div>
         </div>
@@ -33,18 +33,18 @@
         <button id="start-drive-btn" class="start-btn hidden" type="button">開始駕駛測試</button>
         <div class="controls-hint">
           <span>觸控端：左下轉向（按鍵 / 方向盤 / 滑桿）· 右下油門、煞車、手煞漂移、N2O 氮氣</span>
-          <span>鍵盤：WASD 駕駛 · Space 手煞 · Shift 氮氣 · C 視角 · M 模式 · R 復位</span>
+          <span>鍵盤：WASD 駕駛 · Space 手煞 · Shift 氮氣 · C 視角 · R 復位</span>
         </div>
       </div>
     </div>
 
-    <!-- In-Game Motorsport HUD (Decluttered Top Bar + Low-Profile Telemetry Strip + Edge-Safe Touch) -->
+    <!-- In-Game Motorsport HUD (3-Pill Top Bar + Low-Profile Telemetry Strip + Edge-Safe Touch) -->
     <div id="hud-root" class="hud-root hidden">
-      <!-- Top Bar (Clean 4-pill quick bar + collapsible settings drawer) -->
+      <!-- Top Bar -->
       <div class="hud-top-bar">
         <div class="top-left-badge">
           <span class="badge-title">WUSPER LAB</span>
-          <span class="badge-ver app-version">v2.1.0</span>
+          <span class="badge-ver app-version">v2.2.0</span>
         </div>
 
         <!-- Center Dynamic Drift Angle Readout (Visible only while sliding) -->
@@ -55,16 +55,12 @@
           <span id="drift-dist-val" class="drift-dist">0 M</span>
         </div>
 
-        <!-- Top-Right Clean Primary Controls + Settings Drawer -->
+        <!-- Top-Right Clean 3-Pill Controls + Collapsible Settings Drawer -->
         <div class="top-right-wrap">
           <div class="top-actions">
             <button id="btn-camera" class="hud-pill" type="button" aria-label="切換視角">
               <svg viewBox="0 0 24 24" class="ico" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
               <span id="lbl-camera">標準追尾</span>
-            </button>
-            <button id="btn-mode" class="hud-pill" type="button" aria-label="切換駕駛模式">
-              <svg viewBox="0 0 24 24" class="ico" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 20V10"/><path d="M18 20V4"/><path d="M6 20v-4"/></svg>
-              <span id="lbl-mode">運動漂移</span>
             </button>
             <button id="btn-reset" class="hud-pill" type="button" aria-label="車輛復位">
               <svg viewBox="0 0 24 24" class="ico" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>

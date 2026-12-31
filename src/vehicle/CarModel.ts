@@ -484,9 +484,11 @@ export class CarModel {
 
       const g = stripToPosNormal(mesh.geometry);
       g.applyMatrix4(mesh.matrixWorld);
-      // Raise rearview mirror assembly cleanly under roof header so it never sits mid-windshield
+      // Tuck & scale rearview mirror cleanly so stem connects directly into Windshield_Camera_Shroud
       if (/^Rearview_Mirror/i.test(meshName)) {
-        g.translate(0, 0.085, 0.02);
+        g.translate(0, -1.29, -0.49);
+        g.scale(0.74, 0.74, 0.74);
+        g.translate(0, 1.315, 0.44);
       }
       const prepared = prepareMaterial(origMat, meshName);
 
@@ -508,7 +510,9 @@ export class CarModel {
         if (!merged) continue;
         const m = new THREE.Mesh(merged, mat);
         m.castShadow = false;
-        m.receiveShadow = receiveShadow;
+        const mName = (mat.name || '').toLowerCase();
+        // Prevent stepped shadow-map artifacts along windshield lower frit cowl edge
+        m.receiveShadow = receiveShadow && mName !== 'frit' && !mName.includes('glass');
         if (mat.transparent) m.renderOrder = 2;
         target.add(m);
       }
@@ -523,6 +527,11 @@ export class CarModel {
     flushBuckets(wheelBuckets.fr, this.wheels.fr.spinGroup, true);
     flushBuckets(wheelBuckets.rl, this.wheels.rl.spinGroup, true);
     flushBuckets(wheelBuckets.rr, this.wheels.rr.spinGroup, true);
+
+    // Soft overhead cabin dome light (active ONLY in cockpit view!) for rich leather, stitch, wood & alloy modeling
+    const cabinLight = new THREE.PointLight(0xf6f1e8, 0.85, 2.3, 1.4);
+    cabinLight.position.set(0.16, 1.24, 0.16);
+    this.interiorGroup.add(cabinLight);
 
     // Mount live real-time telemetry CanvasTexture flush inside Tesla Central_Touchscreen bezel
     this.buildLiveTouchscreen();
@@ -547,20 +556,21 @@ export class CarModel {
     this.dashTex = new THREE.CanvasTexture(this.dashCanvas);
     this.dashTex.colorSpace = THREE.SRGBColorSpace;
 
-    const screenGeo = new THREE.PlaneGeometry(0.328, 0.194);
+    const screenGeo = new THREE.PlaneGeometry(0.322, 0.190);
     const screenMat = new THREE.MeshBasicMaterial({
       map: this.dashTex,
       toneMapped: false,
     });
     const screenMesh = new THREE.Mesh(screenGeo, screenMat);
-    // Exact flush alignment to Touchscreen_Display bounds X:[-0.168,0.169] Y:[0.695,0.896] Z:[0.462,0.498]
-    screenMesh.position.set(0.0, 0.796, 0.476);
+    // Exact flush alignment to Touchscreen_Display: top edge leans toward +Z, bottom edge toward -Z
+    // After Y=PI (local +X becomes -X_world), X=-0.177 tilts top edge (+Y) toward +Z_world!
+    screenMesh.position.set(0.0, 0.796, 0.474);
     screenMesh.rotation.order = 'YXZ';
-    screenMesh.rotation.set(0.177, Math.PI, 0);
+    screenMesh.rotation.set(-0.177, Math.PI, 0);
     this.interiorGroup.add(screenMesh);
   }
 
-  public updateCockpitScreen(dt: number, t: VehicleTelemetry, modeLabel: string): void {
+  public updateCockpitScreen(dt: number, t: VehicleTelemetry): void {
     if (!this.interiorVisible || !this.dashCtx || !this.dashTex) return;
     this.dashRefreshTimer += dt;
     if (this.dashRefreshTimer < 0.045) return; // ~22 Hz crisp in-dash telemetry refresh
@@ -570,91 +580,112 @@ export class CarModel {
     const W = 384;
     const H = 224;
 
-    // Matte dark OEM slate surface
-    ctx.fillStyle = '#12161c';
+    // Matte dark OEM Tesla slate surface
+    ctx.fillStyle = '#11151b';
     ctx.fillRect(0, 0, W, H);
 
-    // Top status divider
-    ctx.fillStyle = '#1a2029';
-    ctx.fillRect(0, 0, W, 30);
-    ctx.font = '600 12px "Inter", sans-serif';
+    // Top status bar
+    ctx.fillStyle = '#181e27';
+    ctx.fillRect(0, 0, W, 28);
+    ctx.font = '600 11.5px "Inter", sans-serif';
     ctx.fillStyle = '#9aa6b5';
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
-    ctx.fillText('TRACK TELEMETRY', 14, 15);
-    ctx.textAlign = 'right';
-    ctx.fillStyle = '#e0e6ee';
-    ctx.fillText(modeLabel, W - 14, 15);
+    ctx.fillText('TRACK MODE', 14, 14);
+    ctx.fillStyle = t.isDrifting ? '#d99926' : '#c8d2de';
+    ctx.fillText(t.isDrifting ? `DRIFT ${Math.round(t.driftAngleDeg)}°` : 'SPORT DRIFT', 112, 14);
 
-    // Left column: Speed & Gear (Tesla driver-side cluster zone!)
+    // Keep ALL primary numeric readouts inside LEFT 68% (x: 14..256) so right-hand mobile pedals never obscure them!
     ctx.textAlign = 'left';
-    ctx.font = '700 66px "Barlow", "Inter", sans-serif';
+    ctx.font = '700 68px "Barlow", "Inter", sans-serif';
     ctx.fillStyle = '#f4f7fa';
-    ctx.fillText(String(Math.round(t.speedKmh)), 18, 92);
+    ctx.fillText(String(Math.round(t.speedKmh)), 14, 86);
 
-    ctx.font = '600 13px "Inter", sans-serif';
+    ctx.font = '600 12px "Inter", sans-serif';
     ctx.fillStyle = '#8b97a6';
-    ctx.fillText('KM/H', 22, 134);
+    ctx.fillText('KM/H', 18, 126);
 
-    // Gear badge
+    // Gear badge right beside speed
     ctx.beginPath();
-    ctx.roundRect(142, 62, 46, 46, 8);
-    ctx.fillStyle = t.gear === 'R' ? '#b8352b' : 'rgba(255,255,255,0.1)';
+    ctx.roundRect(140, 56, 44, 44, 7);
+    ctx.fillStyle = t.gear === 'R' ? '#b8352b' : 'rgba(255,255,255,0.10)';
     ctx.fill();
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = 'rgba(220,228,238,0.22)';
+    ctx.stroke();
     ctx.textAlign = 'center';
-    ctx.font = '700 28px "Barlow", "Inter", sans-serif';
+    ctx.font = '700 26px "Barlow", "Inter", sans-serif';
     ctx.fillStyle = '#f4f7fa';
-    ctx.fillText(t.gear, 165, 86);
+    ctx.fillText(t.gear, 162, 79);
 
-    // Linear RPM Tachometer bar across lower section
-    const barX = 18;
-    const barY = 162;
-    const barW = W - 36;
-    const barH = 14;
-    ctx.fillStyle = 'rgba(255,255,255,0.1)';
-    ctx.beginPath();
-    ctx.roundRect(barX, barY, barW, barH, 4);
-    ctx.fill();
-
-    const rpmNorm = Math.max(0, Math.min(1, t.rpm / t.maxRpm));
-    ctx.fillStyle = rpmNorm > 0.87 ? '#c9382b' : t.nitrousActive ? '#3b88d4' : '#dde3ec';
-    ctx.beginPath();
-    ctx.roundRect(barX, barY, Math.max(6, barW * rpmNorm), barH, 4);
-    ctx.fill();
-
-    // Right column: N2O, G-Force & Drift Angle
+    // Compact G-force + N2O readout tucked in middle-left column (x: 14..248)
     ctx.textAlign = 'left';
     ctx.font = '600 12px "JetBrains Mono", monospace';
     ctx.fillStyle = '#6da9de';
-    ctx.fillText(`N2O  ${Math.round(t.nitrousLevel)}%`, 220, 62);
-
+    ctx.fillText(`N2O ${Math.round(t.nitrousLevel)}%`, 196, 66);
     ctx.fillStyle = 'rgba(255,255,255,0.12)';
-    ctx.fillRect(220, 74, 144, 8);
+    ctx.fillRect(196, 76, 66, 7);
     ctx.fillStyle = t.nitrousActive ? '#e6effa' : '#2f7ec7';
-    ctx.fillRect(220, 74, 144 * Math.max(0, Math.min(1, t.nitrousLevel / 100)), 8);
+    ctx.fillRect(196, 76, 66 * Math.max(0, Math.min(1, t.nitrousLevel / 100)), 7);
 
     const totalG = Math.hypot(t.latG, t.longG);
-    ctx.fillStyle = '#c8d2de';
-    ctx.fillText(`FORCE  ${totalG.toFixed(2)} G`, 220, 108);
+    ctx.fillStyle = totalG > 0.95 ? '#d99926' : '#c8d2de';
+    ctx.fillText(`${totalG.toFixed(2)} G`, 196, 102);
 
-    ctx.fillStyle = t.isDrifting ? '#d99926' : '#8b97a6';
-    ctx.fillText(
-      t.isDrifting ? `DRIFT  ${Math.round(t.driftAngleDeg)} DEG` : `SLIP   0 DEG`,
-      220,
-      134
-    );
+    // Linear segmented RPM Tachometer bar across lower left-to-mid
+    const barX = 16;
+    const barY = 152;
+    const barW = 246;
+    const segs = 20;
+    const gap = 2.5;
+    const sw = (barW - gap * (segs - 1)) / segs;
+    const rpmNorm = Math.max(0, Math.min(1, t.rpm / t.maxRpm));
+    const lit = Math.round(rpmNorm * segs);
+    for (let i = 0; i < segs; i++) {
+      const x = barX + i * (sw + gap);
+      ctx.fillStyle =
+        i < lit
+          ? i >= 17
+            ? '#c9382b'
+            : i >= 13
+              ? '#d99926'
+              : t.nitrousActive
+                ? '#4b95db'
+                : '#e2e7ee'
+          : 'rgba(255,255,255,0.10)';
+      ctx.fillRect(x, barY, sw, 12);
+    }
 
-    // Bottom status row (RPM numeric + 0-100)
-    ctx.font = '600 12px "JetBrains Mono", monospace';
+    // Bottom numeric row (RPM & 0-100 launch)
+    ctx.font = '600 11.5px "JetBrains Mono", monospace';
     ctx.fillStyle = '#9aa6b5';
     ctx.textAlign = 'left';
-    ctx.fillText(`${Math.round(t.rpm)} RPM`, 18, 198);
+    ctx.fillText(`${Math.round(t.rpm)} RPM`, 16, 188);
     ctx.textAlign = 'right';
     ctx.fillText(
-      t.zeroTo100 !== null ? `0-100  ${t.zeroTo100.toFixed(2)}s` : '0-100  --.--s',
-      W - 18,
-      198
+      t.zeroTo100 !== null ? `0-100 ${t.zeroTo100.toFixed(2)}s` : '0-100 --.--s',
+      262,
+      188
     );
+
+    // Subtle decorative right-panel top-down chassis tire-slip schematic (x: 280..366)
+    ctx.strokeStyle = 'rgba(210, 220, 232, 0.18)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.roundRect(304, 62, 42, 92, 12);
+    ctx.stroke();
+
+    const tireCoords = [
+      [296, 76],
+      [348, 76],
+      [296, 132],
+      [348, 132],
+    ];
+    for (let i = 0; i < 4; i++) {
+      const slip = t.wheels[i].slipRatio;
+      ctx.fillStyle = slip > 0.55 ? '#c9382b' : slip > 0.25 ? '#d99926' : '#8ea0b5';
+      ctx.fillRect(tireCoords[i][0], tireCoords[i][1], 7, 16);
+    }
 
     this.dashTex.needsUpdate = true;
   }

@@ -139,18 +139,23 @@ export class CameraRig {
 
       // Calibrated driver eye position inside Tesla Model 3:
       // - Centered over Steering_Wheel (X=0.39)
-      // - Natural eye height (Y=1.138) looking cleanly over hood (Y=0.94) & wheel rim (Y=0.96)
-      // - Seated fore-aft (Z=-0.125): top 75% of steering wheel, sculpted hood, & full live Tesla display visible!
+      // - Slightly further back (Z=-0.165) & FOV 60 deg so FULL upper 85% of wheel, metallic spokes,
+      //   silver Tesla emblem, wood dash, left mirror, & live Tesla touchscreen frame harmoniously!
+      const speedVib =
+        telem.speedKmh > 120
+          ? Math.sin(performance.now() * 0.045) * 0.0018 * Math.min(1, (telem.speedKmh - 120) / 140)
+          : 0;
+
       this.localEye.set(
         0.388 + this.cockpitHeadX,
-        1.138 + shakeY * 0.06,
-        -0.125 + this.cockpitHeadZ
+        1.124 + shakeY * 0.06 + speedVib,
+        -0.165 + this.cockpitHeadZ
       );
 
-      // Gaze angled ~5.2 deg downward onto road ahead so horizon sits at golden ~57% height (NOT staring at sky!)
+      // Gaze angled ~5.6 deg downward onto proving ground so horizon sits at golden ~58% height
       const totalLookYaw = this.cockpitLookYaw + this.orbitYawOffset;
       const lookDist = 14.0;
-      const lookPitchDrop = -1.28 - (this.isDraggingOrbit ? this.orbitPitch * 5.0 : 0);
+      const lookPitchDrop = -1.38 - (this.isDraggingOrbit ? this.orbitPitch * 5.0 : 0);
       this.localTarget.set(
         this.localEye.x + Math.sin(totalLookYaw) * lookDist,
         this.localEye.y + lookPitchDrop,
@@ -161,15 +166,15 @@ export class CameraRig {
       this.desiredLook.copy(this.localTarget).applyMatrix4(chassisGroup.matrixWorld);
       this.desiredPos.x += shakeX * 0.10;
 
-      // Horizon-stabilized cockpit up vector (blends 65% chassis roll + 35% world up so bumps feel solid, never seasick)
+      // Horizon-stabilized cockpit up vector (blends 65% chassis roll + 35% world up)
       this.up.set(0, 1, 0).applyQuaternion(vehicle.renderQuat);
       this.up.lerp(this.worldUp, 0.35).normalize();
       this.camera.up.copy(this.up);
       this.camera.position.copy(this.desiredPos);
       this.camera.lookAt(this.desiredLook);
 
-      // Crisp 58 deg single-screen cockpit FOV (natural scale, strong speed sensation)
-      const targetFov = 58 + speedRatio * 6.5 + n2oBoostFov * 0.55;
+      // Crisp 60 deg single-screen cockpit FOV expanding smoothly at high speeds & N2O
+      const targetFov = 60 + speedRatio * 7.0 + n2oBoostFov * 0.55;
       this.camera.fov += (targetFov - this.camera.fov) * (1 - Math.exp(-cdt * 7));
       this.camera.updateProjectionMatrix();
       return;
