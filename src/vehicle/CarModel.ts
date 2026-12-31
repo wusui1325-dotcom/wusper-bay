@@ -436,8 +436,8 @@ export class CarModel {
       const matName = (origMat.name || '').toLowerCase();
       const meshName = mesh.name || '';
 
-      // Skip frozen static "0 km/h" screen stickers (replaced by our live Tesla motorsport display!)
-      if (FROZEN_SCREEN_STICKER_REGEX.test(meshName)) {
+      // Skip frozen static "0 km/h" screen stickers AND interior rearview mirror (clean panoramic windshield!)
+      if (FROZEN_SCREEN_STICKER_REGEX.test(meshName) || /^Rearview_Mirror/i.test(meshName)) {
         return;
       }
 
@@ -484,12 +484,6 @@ export class CarModel {
 
       const g = stripToPosNormal(mesh.geometry);
       g.applyMatrix4(mesh.matrixWorld);
-      // Tuck & scale rearview mirror cleanly so stem connects directly into Windshield_Camera_Shroud
-      if (/^Rearview_Mirror/i.test(meshName)) {
-        g.translate(0, -1.29, -0.49);
-        g.scale(0.74, 0.74, 0.74);
-        g.translate(0, 1.315, 0.44);
-      }
       const prepared = prepareMaterial(origMat, meshName);
 
       if (isInterior) {
