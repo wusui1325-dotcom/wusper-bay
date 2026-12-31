@@ -5,94 +5,126 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <meta name="theme-color" content="#12161c" />
-  <title>Wusper Bay — 舊金山灣區寫實自由駕駛</title>
-  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%23181d24'/%3E%3Cpath d='M14 42L24 22h16l10 20H14z' fill='none' stroke='%23e8ecef' stroke-width='4' stroke-linejoin='round'/%3E%3Ccircle cx='23' cy='42' r='4' fill='%23e8ecef'/%3E%3Ccircle cx='41' cy='42' r='4' fill='%23e8ecef'/%3E%3C/svg%3E" />
-  <meta name="description" content="高寫實舊金山灣區開放世界網頁駕駛模擬，專為手機、平板與桌面打造，真實物理與建築光影。" />
+  <meta name="theme-color" content="#14171c" />
+  <title>Wusper Bay — 專業車輛物理駕駛測試場</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%2316191f'/%3E%3Ccircle cx='32' cy='32' r='20' fill='none' stroke='%23e6ebf0' stroke-width='3.5'/%3E%3Ccircle cx='32' cy='32' r='4.5' fill='%23c9382b'/%3E%3Cline x1='32' y1='32' x2='45' y2='22' stroke='%23c9382b' stroke-width='3.5' stroke-linecap='round'/%3E%3C/svg%3E" />
+  <meta name="description" content="專業賽車級 6-DOF 車輛物理、獨立四輪懸吊、可控漂移與氮氣加速測試場，專為手機與平板觸控最佳化。" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+TC:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Barlow:wght@500;600;700&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600;700&family=Noto+Sans+TC:wght@400;500;600;700&display=swap" rel="stylesheet" />
 </head>
 <body>
   <div id="app">
     <canvas id="game-canvas"></canvas>
 
-    <!-- Loading & Entry Overlay -->
+    <!-- Clean Motorsport Loading & Entry Overlay (No Neon, No Emoji) -->
     <div id="loading-overlay" class="overlay-screen">
       <div class="loading-card">
-        <div class="brand-eyebrow">SAN FRANCISCO BAYFRONT SIMULATION</div>
+        <div class="brand-row">
+          <span class="brand-eyebrow">VEHICLE DYNAMICS PROVING GROUND</span>
+          <span class="version-pill app-version">v2.0.0</span>
+        </div>
         <h1 class="brand-title">WUSPER BAY</h1>
-        <p class="brand-sub">高寫實濱海城市自由駕駛 · Model 3 Highland</p>
+        <p class="brand-sub">專業車輛物理測試場 · 120Hz 四輪懸吊與可控漂移系統</p>
         <div class="progress-track">
           <div id="loading-bar" class="progress-fill"></div>
         </div>
-        <div id="loading-status" class="loading-status">正在載入高精度車模與真實建築 PBR 材質...</div>
-        <button id="start-drive-btn" class="start-btn hidden" type="button">進入灣區駕駛</button>
+        <div id="loading-status" class="loading-status">正在初始化物理引擎與測試場地...</div>
+        <button id="start-drive-btn" class="start-btn hidden" type="button">開始駕駛測試</button>
         <div class="controls-hint">
-          <span>移動端：左下轉向 · 右下油門/煞車 · 畫面中央滑動旋轉視角</span>
-          <span>鍵盤：WASD / 方向鍵駕駛 · Space 手煞 · C 視角 · L 頭燈 · R 復位</span>
+          <span>觸控端：左下轉向（支援按鍵 / 方向盤 / 滑桿）· 右下油門、煞車、手煞漂移、N2O 氮氣</span>
+          <span>鍵盤：WASD 駕駛 · Space 手煞 · Shift 氮氣 · C 切換視角 · M 切換模式 · R 復位</span>
         </div>
       </div>
     </div>
 
-    <!-- In-Game Automotive HUD (Strictly Edge-Safe Inset for Android & iOS) -->
+    <!-- In-Game Motorsport HUD (Strictly Inset Away From Android/iOS Edge Gesture Zones) -->
     <div id="hud-root" class="hud-root hidden">
-      <!-- Top Row -->
+      <!-- Top Bar -->
       <div class="hud-top-bar">
-        <!-- Top-Left: Live Minimap -->
-        <div class="minimap-wrap" id="minimap-wrap" title="點擊切換地圖大小">
-          <canvas id="minimap-canvas" width="220" height="220"></canvas>
-          <div class="minimap-compass" id="compass-label">N</div>
+        <div class="top-left-badge">
+          <span class="badge-title">PROVING GROUND</span>
+          <span class="badge-ver app-version">v2.0.0</span>
         </div>
 
-        <!-- Top-Center: District & Road Sign -->
-        <div class="location-banner">
-          <div id="district-en" class="district-en">THE EMBARCADERO</div>
-          <div id="district-zh" class="district-zh">舊金山濱海大道</div>
+        <!-- Center Dynamic Drift Angle Readout (Visible only during active drift) -->
+        <div id="drift-banner" class="drift-banner" aria-live="off">
+          <span class="drift-tag">DRIFT</span>
+          <span id="drift-angle-val" class="drift-angle">0°</span>
+          <span class="drift-sep">/</span>
+          <span id="drift-dist-val" class="drift-dist">0 M</span>
         </div>
 
-        <!-- Top-Right: Clean Controls Toolbar -->
+        <!-- Top-Right Utility Controls -->
         <div class="top-actions">
           <button id="btn-camera" class="hud-pill" type="button" aria-label="切換視角">
             <svg viewBox="0 0 24 24" class="ico" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
-            <span id="lbl-camera">追尾</span>
+            <span id="lbl-camera">標準追尾</span>
           </button>
-          <button id="btn-time" class="hud-pill" type="button" aria-label="切換天色">
-            <svg viewBox="0 0 24 24" class="ico" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
-            <span id="lbl-time">午後</span>
+          <button id="btn-mode" class="hud-pill" type="button" aria-label="切換駕駛模式">
+            <svg viewBox="0 0 24 24" class="ico" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 20V10"/><path d="M18 20V4"/><path d="M6 20v-4"/></svg>
+            <span id="lbl-mode">運動漂移</span>
+          </button>
+          <button id="btn-steer-mode" class="hud-pill" type="button" aria-label="切換轉向控制">
+            <svg viewBox="0 0 24 24" class="ico" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.2"/><path d="M12 14.2V21M3.5 9.5l6.5 1.8M20.5 9.5l-6.5 1.8"/></svg>
+            <span id="lbl-steer-mode">按鍵轉向</span>
           </button>
           <button id="btn-paint" class="hud-pill" type="button" aria-label="切換車漆">
             <span id="paint-swatch" class="paint-dot"></span>
             <span id="lbl-paint">珍珠白</span>
           </button>
-          <button id="btn-lights" class="hud-pill" type="button" aria-label="頭燈開關">
+          <button id="btn-time" class="hud-pill" type="button" aria-label="切換光線">
+            <svg viewBox="0 0 24 24" class="ico" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+            <span id="lbl-time">晴晝</span>
+          </button>
+          <button id="btn-lights" class="hud-pill" type="button" aria-label="頭燈">
             <svg viewBox="0 0 24 24" class="ico" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M9 18h6M10 22h4M12 2a7 7 0 0 0-4 12.7V17h8v-2.3A7 7 0 0 0 12 2z"/></svg>
-            <span id="lbl-lights">頭燈</span>
+            <span>頭燈</span>
           </button>
-          <button id="btn-steer-mode" class="hud-pill" type="button" aria-label="切換轉向模式">
-            <svg viewBox="0 0 24 24" class="ico" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.2"/><path d="M12 14.2V21M3.5 9.5l6.5 1.8M20.5 9.5l-6.5 1.8"/></svg>
-            <span id="lbl-steer-mode">滑控</span>
-          </button>
-          <button id="btn-audio" class="hud-pill" type="button" aria-label="音效開關">
+          <button id="btn-audio" class="hud-pill" type="button" aria-label="音效">
             <svg viewBox="0 0 24 24" class="ico" fill="none" stroke="currentColor" stroke-width="1.8"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
             <span id="lbl-audio">音效</span>
           </button>
-          <button id="btn-reset" class="hud-pill" type="button" aria-label="車輛復位">
+          <button id="btn-reset" class="hud-pill" type="button" aria-label="復位車輛與障礙物">
             <svg viewBox="0 0 24 24" class="ico" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>
             <span>復位</span>
           </button>
-          <button id="btn-fullscreen" class="hud-pill" type="button" aria-label="全螢幕">
+          <button id="btn-fullscreen" class="hud-pill icon-only" type="button" aria-label="全螢幕">
             <svg viewBox="0 0 24 24" class="ico" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/></svg>
           </button>
         </div>
       </div>
 
-      <!-- Bottom Driving Deck (Inset well clear of Android gesture zones) -->
+      <!-- Bottom Ergonomic Driving Deck (Generously Inset from All Edges for Android/iOS Gestures) -->
       <div class="hud-bottom-deck">
-        <!-- Bottom-Left: Steering Controls -->
+        <!-- Bottom-Left: 3-Mode Steering Deck -->
         <div class="steer-cluster">
-          <!-- Mode A: Analog Precision Steering Slider -->
-          <div id="steer-slider-pad" class="steer-slider-pad" role="slider" aria-label="類比轉向滑桿">
+          <!-- Mode 1: Tactile Motorsport Steer Buttons (Default) -->
+          <div id="steer-buttons-pad" class="steer-buttons-pad">
+            <button id="btn-steer-left" class="ctrl-btn steer-btn" type="button" aria-label="向左轉">
+              <svg viewBox="0 0 24 24" class="ico-lg" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
+              <span class="btn-sub">左轉</span>
+            </button>
+            <button id="btn-steer-right" class="ctrl-btn steer-btn" type="button" aria-label="向右轉">
+              <svg viewBox="0 0 24 24" class="ico-lg" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
+              <span class="btn-sub">右轉</span>
+            </button>
+          </div>
+
+          <!-- Mode 2: Rotatable Virtual Steering Wheel -->
+          <div id="steer-wheel-pad" class="steer-wheel-pad hidden" aria-label="虛擬方向盤">
+            <div id="virtual-wheel-graphic" class="virtual-wheel-graphic">
+              <svg viewBox="0 0 120 120" class="wheel-svg" fill="none">
+                <circle cx="60" cy="60" r="50" stroke="#d5dce4" stroke-width="10"/>
+                <line x1="60" y1="8" x2="60" y2="18" stroke="#c9382b" stroke-width="4" stroke-linecap="round"/>
+                <path d="M16 56 L46 60 M104 56 L74 60 M60 74 L60 106" stroke="#9aa3ae" stroke-width="9" stroke-linecap="round"/>
+                <circle cx="60" cy="60" r="14" fill="#1e232b" stroke="#c2cad4" stroke-width="2.5"/>
+              </svg>
+            </div>
+          </div>
+
+          <!-- Mode 3: Analog Steering Slider -->
+          <div id="steer-slider-pad" class="steer-slider-pad hidden" role="slider" aria-label="類比轉向滑桿">
             <div class="steer-track-ticks">
               <span></span><span></span><span class="center-tick"></span><span></span><span></span>
             </div>
@@ -103,54 +135,36 @@
             </div>
             <div id="steer-knob" class="steer-knob"></div>
           </div>
-
-          <!-- Mode B: Tactile Left / Right Buttons -->
-          <div id="steer-buttons-pad" class="steer-buttons-pad hidden">
-            <button id="btn-steer-left" class="ctrl-btn steer-btn" type="button" aria-label="向左轉">
-              <svg viewBox="0 0 24 24" class="ico-lg" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="15 18 9 12 15 6"/></svg>
-            </button>
-            <button id="btn-steer-right" class="ctrl-btn steer-btn" type="button" aria-label="向右轉">
-              <svg viewBox="0 0 24 24" class="ico-lg" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="9 18 15 12 9 6"/></svg>
-            </button>
-          </div>
         </div>
 
-        <!-- Bottom-Center: Automotive Telemetry Cluster -->
-        <div class="telemetry-cluster">
-          <div class="power-bar-wrap">
-            <div class="power-bar-center"></div>
-            <div id="power-bar-fill" class="power-bar-fill"></div>
-          </div>
-          <div class="telemetry-main">
-            <div class="gear-box">
-              <span class="gear-label">GEAR</span>
-              <span id="gear-val" class="gear-val">D</span>
-            </div>
-            <div class="speed-box">
-              <span id="speed-val" class="speed-val">0</span>
-              <span class="speed-unit">KM/H</span>
-            </div>
-            <div class="meta-box">
-              <span id="elev-val" class="meta-val">0 m</span>
-              <span id="fps-val" class="meta-sub">60 FPS</span>
-            </div>
-          </div>
+        <!-- Bottom-Center: Pro Motorsport Canvas Instrument Cluster -->
+        <div class="cluster-shell">
+          <canvas id="cluster-canvas" class="cluster-canvas"></canvas>
         </div>
 
-        <!-- Bottom-Right: Automotive Pedals + Handbrake -->
+        <!-- Bottom-Right: Handbrake + N2O + Brake & Throttle Pedals -->
         <div class="pedal-cluster">
-          <button id="btn-handbrake" class="ctrl-btn handbrake-btn" type="button" aria-label="手煞車甩尾">
-            <span class="pedal-en">P</span>
-            <span class="pedal-zh">手煞</span>
-          </button>
+          <div class="aux-row">
+            <button id="btn-handbrake" class="ctrl-btn aux-btn handbrake-btn" type="button" aria-label="手煞車漂移">
+              <span class="aux-code">HBK</span>
+              <span class="aux-label">手煞漂移</span>
+            </button>
+            <button id="btn-nitrous" class="ctrl-btn aux-btn nitrous-btn" type="button" aria-label="氮氣加速">
+              <span id="n2o-btn-fill" class="n2o-fill"></span>
+              <span class="aux-code">N2O</span>
+              <span id="n2o-btn-pct" class="aux-label">100%</span>
+            </button>
+          </div>
           <div class="pedals-row">
             <button id="btn-brake" class="ctrl-btn pedal-btn brake-pedal" type="button" aria-label="煞車與倒車">
-              <span class="pedal-grooves"></span>
-              <span class="pedal-label">煞車 / 倒車</span>
+              <span class="pedal-tread"></span>
+              <span class="pedal-title">煞車</span>
+              <span class="pedal-sub">倒車</span>
             </button>
             <button id="btn-throttle" class="ctrl-btn pedal-btn throttle-pedal" type="button" aria-label="油門加速">
-              <span class="pedal-grooves"></span>
-              <span class="pedal-label">油門</span>
+              <span class="pedal-tread"></span>
+              <span class="pedal-title">油門</span>
+              <span class="pedal-sub">加速</span>
             </button>
           </div>
         </div>

@@ -1,29 +1,22 @@
-/**
- * Physically-inspired procedural Web Audio engine for Tesla Model 3 Dual-Motor EV
- * Generates:
- *  - Electric inverter & permanent-magnet motor harmonic whine (torque & speed responsive)
- *  - Tire-on-asphalt rolling road texture (band-shaped pink noise)
- *  - Aerodynamic wind rush at highway speeds
- *  - Lateral-slip tire scrub / drift squeal
- *  - Damped impact thud on barrier contact
- */
+import { VehicleTelemetry } from '../physics/VehiclePhysics';
+
 export class CarAudio {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
 
-  private motorOsc1: OscillatorNode | null = null;
-  private motorOsc2: OscillatorNode | null = null;
-  private motorGain: GainNode | null = null;
-  private motorFilter: BiquadFilterNode | null = null;
+  // Dual-layer motorsport powertrain synth (warm harmonic rumble + induction whine)
+  private engOscMain: OscillatorNode | null = null;
+  private engOscSub: OscillatorNode | null = null;
+  private engFilter: BiquadFilterNode | null = null;
+  private engGain: GainNode | null = null;
 
-  private roadGain: GainNode | null = null;
-  private roadFilter: BiquadFilterNode | null = null;
+  // Tire screech / rubber scrub layer
+  private skidFilter: BiquadFilterNode | null = null;
+  private skidGain: GainNode | null = null;
 
-  private windGain: GainNode | null = null;
-  private windFilter: BiquadFilterNode | null = null;
-
-  private squealGain: GainNode | null = null;
-  private squealFilter: BiquadFilterNode | null = null;
+  // Nitrous turbine rush layer
+  private n2oFilter: BiquadFilterNode | null = null;
+  private n2oGain: GainNode | null = null;
 
   public enabled = true;
   private initialized = false;
@@ -31,179 +24,149 @@ export class CarAudio {
   public init(): void {
     if (this.initialized) {
       if (this.ctx && this.ctx.state === 'suspended') {
-        void this.ctx.resume();
+        this.ctx.resume().catch(() => {});
       }
       return;
     }
+
     const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
     if (!AudioCtx) return;
 
-    const ctx = new AudioCtx();
-    this.ctx = ctx;
+    try {
+      this.ctx = new AudioCtx();
+      this.masterGain = this.ctx.createGain();
+      this.masterGain.gain.value = this.enabled ? 0.32 : 0.0;
+      this.masterGain.connect(this.ctx.destination);
 
-    const master = ctx.createGain();
-    master.gain.value = this.enabled ? 0.42 : 0.0;
-    master.connect(ctx.destination);
-    this.masterGain = master;
+      // 1) Engine Harmonic Layer
+      this.engOscMain = this.ctx.createOscillator();
+      this.engOscMain.type = 'sawtooth';
+      this.engOscMain.frequency.value = 55;
 
-    // 1) EV Dual-Motor Harmonic Whine
-    const motorFilter = ctx.createBiquadFilter();
-    motorFilter.type = 'bandpass';
-    motorFilter.frequency.value = 420;
-    motorFilter.Q.value = 2.4;
+      this.engOscSub = this.ctx.createOscillator();
+      this.engOscSub.type = 'triangle';
+      this.engOscSub.frequency.value = 27.5;
 
-    const motorGain = ctx.createGain();
-    motorGain.gain.value = 0.001;
+      this.engFilter = this.ctx.createBiquadFilter();
+      this.engFilter.type = 'lowpass';
+      this.engFilter.frequency.value = 240;
+      this.engFilter.Q.value = 2.4;
 
-    const osc1 = ctx.createOscillator();
-    osc1.type = 'sine';
-    osc1.frequency.value = 120;
+      this.engGain = this.ctx.createGain();
+      this.engGain.gain.value = 0.08;
 
-    const osc2 = ctx.createOscillator();
-    osc2.type = 'triangle';
-    osc2.frequency.value = 240;
+      this.engOscMain.connect(this.engFilter);
+      this.engOscSub.connect(this.engFilter);
+      this.engFilter.connect(this.engGain);
+      this.engGain.connect(this.masterGain);
 
-    const osc2Gain = ctx.createGain();
-    osc2Gain.gain.value = 0.25;
+      this.engOscMain.start();
+      this.engOscSub.start();
 
-    osc1.connect(motorFilter);
-    osc2.connect(osc2Gain);
-    osc2Gain.connect(motorFilter);
-    motorFilter.connect(motorGain);
-    motorGain.connect(master);
+      // Shared white noise buffer for tire screech & nitrous jet
+      const bufSize = this.ctx.sampleRate * 2;
+      const noiseBuf = this.ctx.createBuffer(1, bufSize, this.ctx.sampleRate);
+      const ch = noiseBuf.getChannelData(0);
+      for (let i = 0; i < bufSize; i++) {
+        ch[i] = Math.random() * 2 - 1;
+      }
 
-    osc1.start();
-    osc2.start();
+      // 2) Tire Screech Layer
+      const skidNoise = this.ctx.createBufferSource();
+      skidNoise.buffer = noiseBuf;
+      skidNoise.loop = true;
 
-    this.motorOsc1 = osc1;
-    this.motorOsc2 = osc2;
-    this.motorFilter = motorFilter;
-    this.motorGain = motorGain;
+      this.skidFilter = this.ctx.createBiquadFilter();
+      this.skidFilter.type = 'bandpass';
+      this.skidFilter.frequency.value = 1180;
+      this.skidFilter.Q.value = 6.2;
 
-    // Create shared pink-ish noise buffer (2 seconds loop)
-    const sampleRate = ctx.sampleRate;
-    const len = sampleRate * 2;
-    const noiseBuf = ctx.createBuffer(1, len, sampleRate);
-    const data = noiseBuf.getChannelData(0);
-    let b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0;
-    for (let i = 0; i < len; i++) {
-      const white = Math.random() * 2 - 1;
-      b0 = 0.99886 * b0 + white * 0.0555179;
-      b1 = 0.99332 * b1 + white * 0.0750759;
-      b2 = 0.96900 * b2 + white * 0.1538520;
-      b3 = 0.86650 * b3 + white * 0.3104856;
-      b4 = 0.55000 * b4 + white * 0.5329522;
-      b5 = -0.7616 * b5 - white * 0.0168980;
-      data[i] = (b0 + b1 + b2 + b3 + b4 + b5 + b6 + white * 0.5362) * 0.06;
-      b6 = white * 0.115926;
+      this.skidGain = this.ctx.createGain();
+      this.skidGain.gain.value = 0;
+
+      skidNoise.connect(this.skidFilter);
+      this.skidFilter.connect(this.skidGain);
+      this.skidGain.connect(this.masterGain);
+      skidNoise.start();
+
+      // 3) Nitrous Oxide (N2O) Jet Rush Layer
+      const n2oNoise = this.ctx.createBufferSource();
+      n2oNoise.buffer = noiseBuf;
+      n2oNoise.loop = true;
+
+      this.n2oFilter = this.ctx.createBiquadFilter();
+      this.n2oFilter.type = 'bandpass';
+      this.n2oFilter.frequency.value = 680;
+      this.n2oFilter.Q.value = 1.6;
+
+      this.n2oGain = this.ctx.createGain();
+      this.n2oGain.gain.value = 0;
+
+      n2oNoise.connect(this.n2oFilter);
+      this.n2oFilter.connect(this.n2oGain);
+      this.n2oGain.connect(this.masterGain);
+      n2oNoise.start();
+
+      this.initialized = true;
+    } catch {
+      // Audio unavailable
     }
-
-    // 2) Tire-on-Asphalt Road Rolling Rumble
-    const roadSrc = ctx.createBufferSource();
-    roadSrc.buffer = noiseBuf;
-    roadSrc.loop = true;
-    const roadFilter = ctx.createBiquadFilter();
-    roadFilter.type = 'lowpass';
-    roadFilter.frequency.value = 260;
-    const roadGain = ctx.createGain();
-    roadGain.gain.value = 0.001;
-    roadSrc.connect(roadFilter);
-    roadFilter.connect(roadGain);
-    roadGain.connect(master);
-    roadSrc.start();
-    this.roadFilter = roadFilter;
-    this.roadGain = roadGain;
-
-    // 3) Aerodynamic Wind Rush
-    const windSrc = ctx.createBufferSource();
-    windSrc.buffer = noiseBuf;
-    windSrc.loop = true;
-    const windFilter = ctx.createBiquadFilter();
-    windFilter.type = 'bandpass';
-    windFilter.frequency.value = 650;
-    windFilter.Q.value = 0.9;
-    const windGain = ctx.createGain();
-    windGain.gain.value = 0.001;
-    windSrc.connect(windFilter);
-    windFilter.connect(windGain);
-    windGain.connect(master);
-    windSrc.start();
-    this.windFilter = windFilter;
-    this.windGain = windGain;
-
-    // 4) Tire Drift / Brake Squeal
-    const squealSrc = ctx.createBufferSource();
-    squealSrc.buffer = noiseBuf;
-    squealSrc.loop = true;
-    const squealFilter = ctx.createBiquadFilter();
-    squealFilter.type = 'bandpass';
-    squealFilter.frequency.value = 1320;
-    squealFilter.Q.value = 14.0;
-    const squealGain = ctx.createGain();
-    squealGain.gain.value = 0.0001;
-    squealSrc.connect(squealFilter);
-    squealFilter.connect(squealGain);
-    squealGain.connect(master);
-    squealSrc.start();
-    this.squealFilter = squealFilter;
-    this.squealGain = squealGain;
-
-    this.initialized = true;
   }
 
   public setEnabled(on: boolean): void {
     this.enabled = on;
     if (this.masterGain && this.ctx) {
-      this.masterGain.gain.setTargetAtTime(on ? 0.42 : 0.0, this.ctx.currentTime, 0.06);
+      this.masterGain.gain.setTargetAtTime(on ? 0.32 : 0.0, this.ctx.currentTime, 0.05);
     }
   }
 
-  public update(speedKmh: number, torqueLoad: number, tireSlip: number): void {
+  public update(t: VehicleTelemetry): void {
     if (!this.initialized || !this.ctx || !this.enabled) return;
-    if (this.ctx.state === 'suspended') return;
-
     const now = this.ctx.currentTime;
-    const speedNorm = Math.min(1, Math.abs(speedKmh) / 240);
-    const loadAbs = Math.min(1, Math.abs(torqueLoad));
 
-    // EV motor whine frequency climbs smoothly with wheel RPM
-    const baseFreq = 110 + speedNorm * 690 + loadAbs * 45;
-    this.motorOsc1!.frequency.setTargetAtTime(baseFreq, now, 0.04);
-    this.motorOsc2!.frequency.setTargetAtTime(baseFreq * 2.01, now, 0.04);
-    this.motorFilter!.frequency.setTargetAtTime(baseFreq * 1.45, now, 0.05);
-    const motorVol = (0.012 + loadAbs * 0.095 + speedNorm * 0.055) * Math.min(1, Math.abs(speedKmh) / 8 + loadAbs * 0.5);
-    this.motorGain!.gain.setTargetAtTime(motorVol, now, 0.05);
+    const rpmNorm = Math.max(0, Math.min(1, (t.rpm - 900) / 7100));
+    const load = Math.max(t.throttle, t.nitrousActive ? 1.0 : 0);
 
-    // Asphalt tire rolling noise
-    const roadVol = Math.pow(speedNorm, 0.85) * 0.52;
-    this.roadGain!.gain.setTargetAtTime(roadVol, now, 0.06);
-    this.roadFilter!.frequency.setTargetAtTime(160 + speedNorm * 720, now, 0.08);
+    // Engine fundamental & harmonic cutoff
+    const baseHz = 46 + rpmNorm * 175 + (t.nitrousActive ? 22 : 0);
+    this.engOscMain?.frequency.setTargetAtTime(baseHz, now, 0.03);
+    this.engOscSub?.frequency.setTargetAtTime(baseHz * 0.5, now, 0.03);
+    this.engFilter?.frequency.setTargetAtTime(220 + rpmNorm * 1150 + load * 650, now, 0.04);
+    this.engGain?.gain.setTargetAtTime(0.06 + load * 0.14 + rpmNorm * 0.07, now, 0.04);
 
-    // High-speed aerodynamic wind rush
-    const windFactor = Math.max(0, (Math.abs(speedKmh) - 55) / 185);
-    this.windGain!.gain.setTargetAtTime(windFactor * windFactor * 0.48, now, 0.08);
-    this.windFilter!.frequency.setTargetAtTime(420 + windFactor * 900, now, 0.1);
+    // Tire slip screech
+    const slip = t.speedKmh > 12 ? Math.max(0, Math.min(1, (t.tireSlipMax - 0.25) / 0.7)) : 0;
+    const onConcrete = t.wheels[2].surface === 'concrete';
+    this.skidFilter?.frequency.setTargetAtTime(
+      onConcrete ? 820 + slip * 260 : 1080 + slip * 480,
+      now,
+      0.04
+    );
+    this.skidFilter?.Q.setTargetAtTime(onConcrete ? 2.8 : 6.4, now, 0.05);
+    this.skidGain?.gain.setTargetAtTime(slip * 0.24, now, 0.04);
 
-    // Tire scrub / drift squeal
-    const slipClamped = Math.max(0, Math.min(1, (tireSlip - 0.18) * 1.45));
-    const squealVol = slipClamped * Math.min(1, Math.abs(speedKmh) / 18) * 0.24;
-    this.squealGain!.gain.setTargetAtTime(squealVol, now, 0.04);
-    this.squealFilter!.frequency.setTargetAtTime(1180 + slipClamped * 320, now, 0.05);
+    // N2O turbine jet roar
+    this.n2oFilter?.frequency.setTargetAtTime(t.nitrousActive ? 740 + rpmNorm * 520 : 400, now, 0.06);
+    this.n2oGain?.gain.setTargetAtTime(t.nitrousActive ? 0.34 : 0.0, now, 0.05);
   }
 
-  public playImpact(strength: number): void {
-    if (!this.initialized || !this.ctx || !this.enabled || !this.masterGain) return;
+  public playImpact(speed: number, isHeavy: boolean): void {
+    if (!this.initialized || !this.ctx || !this.masterGain || !this.enabled) return;
     const now = this.ctx.currentTime;
+    const intensity = Math.max(0.12, Math.min(1.0, speed / (isHeavy ? 18 : 14)));
+
     const osc = this.ctx.createOscillator();
-    const g = this.ctx.createGain();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(95, now);
-    osc.frequency.exponentialRampToValueAtTime(32, now + 0.18);
-    g.gain.setValueAtTime(Math.min(0.45, strength * 0.35), now);
-    g.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
-    osc.connect(g);
-    g.connect(this.masterGain);
+    const gain = this.ctx.createGain();
+    osc.type = isHeavy ? 'triangle' : 'sine';
+    osc.frequency.setValueAtTime(isHeavy ? 115 : 210, now);
+    osc.frequency.exponentialRampToValueAtTime(isHeavy ? 32 : 72, now + (isHeavy ? 0.24 : 0.11));
+
+    gain.gain.setValueAtTime(intensity * (isHeavy ? 0.65 : 0.32), now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + (isHeavy ? 0.28 : 0.13));
+
+    osc.connect(gain);
+    gain.connect(this.masterGain);
     osc.start(now);
-    osc.stop(now + 0.23);
+    osc.stop(now + 0.3);
   }
 }
