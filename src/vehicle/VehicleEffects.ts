@@ -706,25 +706,28 @@ export class VehicleEffects {
     const latLoadBoost = Math.max(0, (Math.abs(telemetry.latG) - 0.85) * 0.25);
 
     // =========================================================================
-    // 1) CONTINUOUS TIRE TREAD RIBBONS (All 4 wheels, smooth alpha & width)
+    // 1) CONTINUOUS TIRE TREAD RIBBONS (All 4 wheels: asphalt rubber, concrete scuff, dirt/gravel ruts!)
     // =========================================================================
     for (let i = 0; i < 4; i++) {
       const w = telemetry.wheels[i];
       const ribbon = this.ribbons[i];
+      const onLoose = w.surface === 'grass' || w.surface === 'gravel';
       const effectiveSlip = w.slipRatio + (i >= 2 ? latLoadBoost * 0.65 : latLoadBoost * 0.45);
       const isRear = i >= 2;
-      const threshold = isRear ? 0.24 : 0.30;
+      const threshold = onLoose ? 0.08 : isRear ? 0.24 : 0.30;
 
-      if (w.grounded && telemetry.speedKmh > 6 && effectiveSlip > threshold) {
-        const intensity = THREE.MathUtils.clamp((effectiveSlip - threshold) / 0.58, 0, 1);
+      if (w.grounded && telemetry.speedKmh > 6 && (onLoose || effectiveSlip > threshold)) {
+        const intensity = onLoose
+          ? THREE.MathUtils.clamp(0.45 + effectiveSlip * 0.55, 0.35, 1)
+          : THREE.MathUtils.clamp((effectiveSlip - threshold) / 0.58, 0, 1);
         const onConcrete = w.surface === 'concrete';
-        const alpha = (onConcrete ? 0.48 : 0.86) * Math.pow(intensity, 0.82);
+        const alpha = (w.surface === 'gravel' ? 0.55 : w.surface === 'grass' ? 0.52 : onConcrete ? 0.48 : 0.86) * Math.pow(intensity, 0.82);
         // Realistic Michelin PS4S contact width (0.245m -> 0.30m under heavy lateral scrub)
         const halfW = (isRear ? 0.138 : 0.125) + intensity * 0.026;
-        // Deep matte burnt charcoal on asphalt; warmer lighter dusty rubber scuff on concrete
-        const r = onConcrete ? 0.25 : 0.055;
-        const g = onConcrete ? 0.24 : 0.058;
-        const b = onConcrete ? 0.22 : 0.066;
+        // Surface-accurate trail pigment: burnt charcoal on asphalt, light scuff on concrete, warm earth on grass/gravel!
+        const r = w.surface === 'grass' ? 0.16 : w.surface === 'gravel' ? 0.28 : onConcrete ? 0.25 : 0.055;
+        const g = w.surface === 'grass' ? 0.13 : w.surface === 'gravel' ? 0.25 : onConcrete ? 0.24 : 0.058;
+        const b = w.surface === 'grass' ? 0.09 : w.surface === 'gravel' ? 0.21 : onConcrete ? 0.22 : 0.066;
         ribbon.appendPoint(w.contactPoint, w.contactNormal, travelX, travelZ, halfW, alpha, r, g, b);
       } else {
         ribbon.breakStroke();
@@ -732,7 +735,7 @@ export class VehicleEffects {
     }
 
     // =========================================================================
-    // 2) TWO-LAYER VOLUMETRIC TIRE SMOKE (Dense Arch Core + Lingering Billow Cloud)
+    // 2) TWO-LAYER VOLUMETRIC TIRE SMOKE & OFF-TRACK GRAVEL/GRASS DUST
     // =========================================================================
     const speedFactor = THREE.MathUtils.clamp(telemetry.speedKmh / 140, 0.35, 1.35);
     const coreInterval = telemetry.isDrifting ? 0.018 : 0.032;
@@ -741,12 +744,15 @@ export class VehicleEffects {
       for (let i = 0; i < 4; i++) {
         const w = telemetry.wheels[i];
         const isRear = i >= 2;
-        const slipGate = isRear ? 0.32 : 0.52; // Fronts smoke too on heavy brake lockup / deep slide!
-        if (!w.grounded || w.slipRatio <= slipGate) continue;
+        const onLoose = w.surface === 'gravel' || w.surface === 'grass';
+        const slipGate = onLoose ? 0.0 : isRear ? 0.32 : 0.52;
+        if (!w.grounded || (!onLoose && w.slipRatio <= slipGate)) continue;
+        if (onLoose && telemetry.speedKmh < 18) continue;
 
-        const intensity = THREE.MathUtils.clamp((w.slipRatio - slipGate) / 0.65, 0, 1);
-        const onConcrete = w.surface === 'concrete';
-        // Launch backward from wheel spin + slightly outward from wheel well
+        const intensity = onLoose
+          ? THREE.MathUtils.clamp(telemetry.speedKmh / 110 + w.slipRatio * 0.6, 0.25, 1)
+          : THREE.MathUtils.clamp((w.slipRatio - slipGate) / 0.65, 0, 1);
+        const isWarmDust = w.surface === 'concrete' || onLoose;
         const sideSign = i % 2 === 0 ? 1 : -1;
         const ejectBack = isRear ? 2.4 + intensity * 3.8 : 1.0 + intensity * 1.8;
         this.spawnSmoke(
@@ -759,8 +765,8 @@ export class VehicleEffects {
           0.62 + Math.random() * 0.42,
           0.46 + intensity * 0.20,
           1.75 + intensity * 1.15 * speedFactor,
-          (0.32 + intensity * 0.34) * (isRear ? 1.0 : 0.62),
-          onConcrete ? 0.9 : 0.15
+          (onLoose ? 0.24 + intensity * 0.24 : 0.32 + intensity * 0.34) * (isRear ? 1.0 : 0.62),
+          w.surface === 'gravel' ? 1.0 : isWarmDust ? 0.88 : 0.15
         );
         spawned = true;
       }

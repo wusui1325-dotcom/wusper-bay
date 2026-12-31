@@ -8,7 +8,7 @@ export const COLLISION_GROUP = {
   PROP: 8,
 } as const;
 
-export type SurfaceType = 'asphalt' | 'concrete' | 'metal';
+export type SurfaceType = 'asphalt' | 'concrete' | 'metal' | 'grass' | 'gravel';
 
 export interface SurfaceSample {
   type: SurfaceType;
@@ -52,6 +52,7 @@ export class PhysicsWorld {
 
   public readonly dynamicProps: DynamicProp[] = [];
   private readonly surfaceZones: SurfaceZone[] = [];
+  private surfaceResolver: ((x: number, z: number) => SurfaceSample) | null = null;
 
   private readonly tmpVec = new THREE.Vector3();
   private readonly tmpQuat = new THREE.Quaternion();
@@ -69,11 +70,11 @@ export class PhysicsWorld {
     this.chassisMat = new CANNON.Material('chassis');
     this.propMat = new CANNON.Material('prop');
 
-    // Smooth glancing wall contacts (never snag or glue the car to a barrier)
+    // Ultra-smooth low-friction glancing guardrail contacts (NEVER sticky or snagging!)
     this.world.addContactMaterial(
       new CANNON.ContactMaterial(this.chassisMat, this.wallMat, {
-        friction: 0.14,
-        restitution: 0.24,
+        friction: 0.045,
+        restitution: 0.22,
         contactEquationStiffness: 1e7,
         contactEquationRelaxation: 3,
       })
@@ -82,7 +83,7 @@ export class PhysicsWorld {
     // Low underbody friction on ground/ramps so bottoming out glides cleanly
     this.world.addContactMaterial(
       new CANNON.ContactMaterial(this.chassisMat, this.groundMat, {
-        friction: 0.18,
+        friction: 0.16,
         restitution: 0.08,
         contactEquationStiffness: 1e7,
         contactEquationRelaxation: 3,
@@ -131,12 +132,19 @@ export class PhysicsWorld {
     this.surfaceZones.push(zone);
   }
 
+  public setSurfaceResolver(resolver: (x: number, z: number) => SurfaceSample): void {
+    this.surfaceResolver = resolver;
+  }
+
   public sampleSurface(x: number, z: number): SurfaceSample {
     for (let i = 0; i < this.surfaceZones.length; i++) {
       const zne = this.surfaceZones[i];
       if (x >= zne.minX && x <= zne.maxX && z >= zne.minZ && z <= zne.maxZ) {
         return { type: zne.type, mu: zne.mu };
       }
+    }
+    if (this.surfaceResolver) {
+      return this.surfaceResolver(x, z);
     }
     return { type: 'asphalt', mu: 1.14 };
   }

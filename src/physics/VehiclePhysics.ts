@@ -769,7 +769,8 @@ export class VehiclePhysics {
       let rollRes = 0;
       if (Math.abs(vwLong) > 0.06) {
         const liftOff = throttleCmd < 0.02 && brakeCmd < 0.02 && !nitrousActive ? 290 : 80;
-        rollRes = -Math.sign(vwLong) * liftOff;
+        const surfDrag = surfSample.type === 'gravel' ? 760 : surfSample.type === 'grass' ? 200 : 0;
+        rollRes = -Math.sign(vwLong) * (liftOff + surfDrag);
       }
 
       let fLong = axleDrive + axleBrake + rollRes;

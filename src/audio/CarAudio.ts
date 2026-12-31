@@ -725,22 +725,27 @@ export class CarAudio {
     // -------------------------------------------------------------------------
     // 2) 4-BAND ORGANIC TIRE SCRUB & DUAL-FORMANT DRIFT SCREECH
     // -------------------------------------------------------------------------
-    const onConcrete = t.wheels[2].surface === 'concrete' || t.wheels[3].surface === 'concrete';
-    const onMetal = t.wheels[2].surface === 'metal' || t.wheels[0].surface === 'metal';
+    const surfR = t.wheels[2].surface;
+    const surfL = t.wheels[3].surface;
+    const onConcrete = surfR === 'concrete' || surfL === 'concrete';
+    const onMetal = surfR === 'metal' || t.wheels[0].surface === 'metal';
+    const onGravel = surfR === 'gravel' || surfL === 'gravel';
+    const onGrass = surfR === 'grass' || surfL === 'grass';
+    const onLoose = onGravel || onGrass;
     const rawSlip = t.speedKmh > 8 ? t.tireSlipMax : 0;
     const latScrub = t.speedKmh > 25 ? Math.max(0, (Math.abs(t.latG) - 0.65) * 0.55) : 0;
 
     // Low-mid rubber tread chew starts early even on aggressive normal cornering
     const scrubAmt = Math.max(0, Math.min(1, Math.max((rawSlip - 0.14) / 0.55, latScrub)));
     this.tireScrubFilter?.frequency.setTargetAtTime(
-      (onConcrete ? 320 : 410) + scrubAmt * 250 + speedNorm * 120,
+      (onLoose ? 260 : onConcrete ? 320 : 410) + scrubAmt * 250 + speedNorm * 120,
       now,
       0.04
     );
-    this.tireScrubGain?.gain.setTargetAtTime(scrubAmt * (onConcrete ? 0.16 : 0.22), now, 0.04);
+    this.tireScrubGain?.gain.setTargetAtTime(scrubAmt * (onLoose ? 0.14 : onConcrete ? 0.16 : 0.22), now, 0.04);
 
-    // Dual-formant warbling rubber squeal for drifting & brake lockup
-    const squealAmt = t.speedKmh > 12 ? Math.max(0, Math.min(1, (rawSlip - 0.28) / 0.62)) : 0;
+    // Dual-formant warbling rubber squeal (suppressed naturally on loose grass & gravel!)
+    const squealAmt = !onLoose && t.speedKmh > 12 ? Math.max(0, Math.min(1, (rawSlip - 0.28) / 0.62)) : 0;
     const f1Base = onConcrete ? 820 + squealAmt * 240 : 1020 + squealAmt * 380 + speedNorm * 140;
     const f2Base = onConcrete ? 1480 + squealAmt * 320 : 1860 + squealAmt * 520 + speedNorm * 180;
     this.tireSquealF1?.frequency.setTargetAtTime(f1Base, now, 0.04);
@@ -751,9 +756,17 @@ export class CarAudio {
     this.tireWarbleDepth?.gain.setTargetAtTime(35 + squealAmt * 72, now, 0.05);
     this.tireSquealGain?.gain.setTargetAtTime(Math.pow(squealAmt, 1.15) * (onConcrete ? 0.12 : 0.21), now, 0.035);
 
-    // Fine rubber shear / grit hiss
-    this.tireHissFilter?.frequency.setTargetAtTime(onConcrete ? 3400 : 4500 + speedNorm * 900, now, 0.05);
-    this.tireHissGain?.gain.setTargetAtTime(squealAmt * 0.065, now, 0.04);
+    // Fine rubber shear / gravel stone rattle hiss
+    this.tireHissFilter?.frequency.setTargetAtTime(
+      onGravel ? 2400 + speedNorm * 1200 : onConcrete ? 3400 : 4500 + speedNorm * 900,
+      now,
+      0.05
+    );
+    this.tireHissGain?.gain.setTargetAtTime(
+      onGravel ? Math.min(0.20, speedNorm * 0.26 + rawSlip * 0.08) : squealAmt * 0.065,
+      now,
+      0.04
+    );
 
     // -------------------------------------------------------------------------
     // 3) ROAD ROLLING RUMBLE, SUSPENSION THUD & AERODYNAMIC WIND
@@ -762,15 +775,27 @@ export class CarAudio {
     const rollFactor = groundedCount > 0 ? Math.min(1, t.speedKmh / 150) * (groundedCount / 4) : 0;
 
     this.roadLowFilter?.frequency.setTargetAtTime(110 + speedNorm * 190, now, 0.06);
-    this.roadLowGain?.gain.setTargetAtTime(rollFactor * 0.24, now, 0.05);
+    this.roadLowGain?.gain.setTargetAtTime(rollFactor * (onGravel ? 0.34 : 0.24), now, 0.05);
 
     this.roadTexFilter?.frequency.setTargetAtTime(
-      onMetal ? 340 + speedNorm * 220 : onConcrete ? 620 + speedNorm * 260 : 480 + speedNorm * 280,
+      onGravel
+        ? 1180 + speedNorm * 520
+        : onGrass
+          ? 280 + speedNorm * 160
+          : onMetal
+            ? 340 + speedNorm * 220
+            : onConcrete
+              ? 620 + speedNorm * 260
+              : 480 + speedNorm * 280,
       now,
       0.05
     );
-    this.roadTexFilter?.Q.setTargetAtTime(onMetal ? 4.2 : onConcrete ? 2.8 : 1.5, now, 0.05);
-    this.roadTexGain?.gain.setTargetAtTime(rollFactor * (onMetal ? 0.16 : onConcrete ? 0.10 : 0.075), now, 0.05);
+    this.roadTexFilter?.Q.setTargetAtTime(onMetal ? 4.2 : onConcrete ? 2.8 : onGravel ? 1.1 : 1.5, now, 0.05);
+    this.roadTexGain?.gain.setTargetAtTime(
+      rollFactor * (onGravel ? 0.24 : onMetal ? 0.16 : onConcrete ? 0.10 : onGrass ? 0.12 : 0.075),
+      now,
+      0.05
+    );
 
     // Detect sharp suspension compression spikes (speed bumps / ramp landings)
     if (this.bumpCooldown > 0) this.bumpCooldown -= dt;
