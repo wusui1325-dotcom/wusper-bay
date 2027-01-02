@@ -8,7 +8,7 @@
   <meta name="theme-color" content="#14171c" />
   <title>Wusper Bay — 專業車輛物理駕駛測試場</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%2316191f'/%3E%3Ccircle cx='32' cy='32' r='20' fill='none' stroke='%23e6ebf0' stroke-width='3.5'/%3E%3Ccircle cx='32' cy='32' r='4.5' fill='%23c9382b'/%3E%3Cline x1='32' y1='32' x2='45' y2='22' stroke='%23c9382b' stroke-width='3.5' stroke-linecap='round'/%3E%3C/svg%3E" />
-  <meta name="description" content="專業賽車級 6-DOF 車輛物理、獨立四輪懸吊、可控漂移與氮氣加速測試場，專為手機與平板觸控最佳化。" />
+  <meta name="description" content="專業賽車級 6-DOF 車輛物理、獨立四輪懸吊、比例轉向漂移、車身重心動態與濱海專業賽道，專為手機與平板觸控最佳化。" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Barlow:wght@500;600;700&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600;700&family=Noto+Sans+TC:wght@400;500;600;700&display=swap" rel="stylesheet" />
@@ -22,32 +22,32 @@
       <div class="loading-card">
         <div class="brand-row">
           <span class="brand-eyebrow">VEHICLE DYNAMICS PROVING GROUND</span>
-          <span class="version-pill app-version">v2.5.0</span>
+          <span class="version-pill app-version">v2.6.0</span>
         </div>
         <h1 class="brand-title">WUSPER BAY</h1>
-        <p class="brand-sub">專業車輛物理測試場 · 120Hz 四輪懸吊與全速域運動漂移</p>
+        <p class="brand-sub">濱海專業賽道 · 120Hz 簧上車身動態與即時比例轉向漂移</p>
         <div class="progress-track">
           <div id="loading-bar" class="progress-fill"></div>
         </div>
         <div id="loading-status" class="loading-status">正在初始化物理引擎與測試場地...</div>
         <button id="start-drive-btn" class="start-btn hidden" type="button">開始駕駛測試</button>
         <div class="controls-hint">
-          <span>觸控端：左下轉向（按鍵 / 方向盤 / 滑桿）· 右下油門、煞車、手煞漂移、N2O 氮氣</span>
+          <span>觸控端：左下撥片 / 比例滑桿 / 方向盤 · 右下擬真鋁合金油門煞車、手煞撥桿、圓形 N2O 增壓鍵</span>
           <span>鍵盤：WASD 駕駛 · Space 手煞 · Shift 氮氣 · C 視角 · R 復位</span>
         </div>
       </div>
     </div>
 
-    <!-- In-Game Motorsport HUD (3-Pill Top Bar + Low-Profile Telemetry Strip + Edge-Safe Touch) -->
+    <!-- In-Game Motorsport HUD (3-Pill Top Bar + Low-Profile Telemetry Strip + Ergonomic Physical Controls) -->
     <div id="hud-root" class="hud-root hidden">
       <!-- Top Bar -->
       <div class="hud-top-bar">
         <div class="top-left-badge">
           <span class="badge-title">WUSPER LAB</span>
-          <span class="badge-ver app-version">v2.5.0</span>
+          <span class="badge-ver app-version">v2.6.0</span>
         </div>
 
-        <!-- Center Dynamic Drift Angle Readout (Visible only while sliding) -->
+        <!-- Center Dynamic Drift Angle Readout (Visible while sliding) -->
         <div id="drift-banner" class="drift-banner" aria-live="off">
           <span class="drift-tag">DRIFT</span>
           <span id="drift-angle-val" class="drift-angle">0°</span>
@@ -102,45 +102,90 @@
         </div>
       </div>
 
-      <!-- Bottom Driving Deck (Edge-Safe Mobile Insets + Low-Profile Non-Blocking Telemetry Strip) -->
+      <!-- Bottom Driving Deck (Android-Safe Insets + Ergonomic Physical Controls + Slim Telemetry Strip) -->
       <div class="hud-bottom-deck">
-        <!-- Bottom-Left: 3-Mode Steering Deck -->
+        <!-- Bottom-Left: Ergonomic 3-Mode Steering Deck + Quick Mode Switch -->
         <div class="steer-cluster">
-          <!-- Mode 1: Tactile Motorsport Steer Buttons -->
+          <div class="steer-mode-switch" role="tablist" aria-label="轉向模式快速切換">
+            <button id="quick-steer-buttons" class="steer-mode-tab active" type="button" data-mode="buttons">撥片</button>
+            <button id="quick-steer-slider" class="steer-mode-tab" type="button" data-mode="slider">滑桿</button>
+            <button id="quick-steer-wheel" class="steer-mode-tab" type="button" data-mode="wheel">方向盤</button>
+          </div>
+
+          <!-- Mode 1: Sculpted CNC Motorsport Steering Paddles -->
           <div id="steer-buttons-pad" class="steer-buttons-pad">
-            <button id="btn-steer-left" class="ctrl-btn steer-btn" type="button" aria-label="向左轉">
-              <svg viewBox="0 0 24 24" class="ico-lg" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
+            <button id="btn-steer-left" class="ctrl-btn steer-btn steer-left-paddle" type="button" aria-label="向左轉">
+              <span class="paddle-grip-lines"></span>
+              <svg viewBox="0 0 24 24" class="ico-lg" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
               <span class="btn-sub">左轉</span>
             </button>
-            <button id="btn-steer-right" class="ctrl-btn steer-btn" type="button" aria-label="向右轉">
-              <svg viewBox="0 0 24 24" class="ico-lg" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
+            <button id="btn-steer-right" class="ctrl-btn steer-btn steer-right-paddle" type="button" aria-label="向右轉">
+              <span class="paddle-grip-lines"></span>
+              <svg viewBox="0 0 24 24" class="ico-lg" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
               <span class="btn-sub">右轉</span>
             </button>
           </div>
 
-          <!-- Mode 2: Rotatable Virtual Steering Wheel -->
+          <!-- Mode 2: Motorsport Alcantara / Brushed-Aluminum Virtual Steering Wheel -->
           <div id="steer-wheel-pad" class="steer-wheel-pad hidden" aria-label="虛擬方向盤">
+            <div class="wheel-degree-ring"></div>
             <div id="virtual-wheel-graphic" class="virtual-wheel-graphic">
-              <svg viewBox="0 0 120 120" class="wheel-svg" fill="none">
-                <circle cx="60" cy="60" r="50" stroke="#d5dce4" stroke-width="10"/>
-                <line x1="60" y1="8" x2="60" y2="18" stroke="#c9382b" stroke-width="4" stroke-linecap="round"/>
-                <path d="M16 56 L46 60 M104 56 L74 60 M60 74 L60 106" stroke="#9aa3ae" stroke-width="9" stroke-linecap="round"/>
-                <circle cx="60" cy="60" r="14" fill="#1e232b" stroke="#c2cad4" stroke-width="2.5"/>
+              <svg viewBox="0 0 128 128" class="wheel-svg" fill="none">
+                <defs>
+                  <linearGradient id="rimGrad" x1="12" y1="12" x2="116" y2="116" gradientUnits="userSpaceOnUse">
+                    <stop offset="0%" stop-color="#3a404a"/>
+                    <stop offset="50%" stop-color="#1c2026"/>
+                    <stop offset="100%" stop-color="#2c313a"/>
+                  </linearGradient>
+                  <linearGradient id="spokeGrad" x1="20" y1="54" x2="108" y2="86" gradientUnits="userSpaceOnUse">
+                    <stop offset="0%" stop-color="#bfc7d1"/>
+                    <stop offset="50%" stop-color="#7c8591"/>
+                    <stop offset="100%" stop-color="#aeb7c2"/>
+                  </linearGradient>
+                </defs>
+                <!-- Sculpted Suede Rim -->
+                <circle cx="64" cy="64" r="53" stroke="url(#rimGrad)" stroke-width="12"/>
+                <circle cx="64" cy="64" r="58" stroke="rgba(220,228,238,0.22)" stroke-width="1"/>
+                <circle cx="64" cy="64" r="47" stroke="rgba(220,228,238,0.14)" stroke-width="1"/>
+                <!-- 12-o'clock Red Motorsport Center Band -->
+                <rect x="61" y="5.5" width="6" height="12" rx="1.5" fill="#c23328"/>
+                <!-- Brushed CNC Aluminum Spokes -->
+                <path d="M16 60 L48 64 M112 60 L80 64 M64 78 L64 112" stroke="url(#spokeGrad)" stroke-width="9.5" stroke-linecap="round"/>
+                <!-- Lightening cutouts on spokes -->
+                <circle cx="31" cy="62" r="2.2" fill="#171a20"/>
+                <circle cx="97" cy="62" r="2.2" fill="#171a20"/>
+                <circle cx="64" cy="96" r="2.2" fill="#171a20"/>
+                <!-- Central Hub Cap + 6 Hex Bolts -->
+                <circle cx="64" cy="64" r="16" fill="#181c23" stroke="#9aa4b2" stroke-width="2"/>
+                <circle cx="64" cy="64" r="7" fill="#252b34" stroke="rgba(226,233,242,0.32)" stroke-width="1"/>
+                <circle cx="64" cy="52.5" r="1.2" fill="#c6ced8"/>
+                <circle cx="74" cy="58" r="1.2" fill="#c6ced8"/>
+                <circle cx="74" cy="70" r="1.2" fill="#c6ced8"/>
+                <circle cx="64" cy="75.5" r="1.2" fill="#c6ced8"/>
+                <circle cx="54" cy="70" r="1.2" fill="#c6ced8"/>
+                <circle cx="54" cy="58" r="1.2" fill="#c6ced8"/>
               </svg>
             </div>
           </div>
 
-          <!-- Mode 3: Analog Steering Slider -->
-          <div id="steer-slider-pad" class="steer-slider-pad hidden" role="slider" aria-label="類比轉向滑桿">
-            <div class="steer-track-ticks">
-              <span></span><span></span><span class="center-tick"></span><span></span><span></span>
+          <!-- Mode 3: Calibrated Proportional Analog Steering Slider -->
+          <div id="steer-slider-pad" class="steer-slider-pad hidden" role="slider" aria-label="比例轉向滑桿">
+            <div class="steer-slider-header">
+              <span class="steer-scale-lbl">L</span>
+              <span id="steer-pct-readout" class="steer-pct-readout">CENTER</span>
+              <span class="steer-scale-lbl">R</span>
             </div>
-            <div class="steer-arrows-hint">
-              <svg viewBox="0 0 24 24" class="ico-sm" fill="none" stroke="currentColor" stroke-width="2"><polyline points="15 18 9 12 15 6"/></svg>
-              <span class="steer-caption">STEER</span>
-              <svg viewBox="0 0 24 24" class="ico-sm" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 18 15 12 9 6"/></svg>
+            <div class="steer-rail-slot">
+              <div id="steer-fill-bar" class="steer-fill-bar"></div>
+              <div class="steer-track-ticks">
+                <span></span><span class="mid-tick"></span><span></span><span class="center-tick"></span><span></span><span class="mid-tick"></span><span></span>
+              </div>
+              <div id="steer-knob" class="steer-knob">
+                <span class="knob-ridge"></span>
+                <span class="knob-ridge"></span>
+                <span class="knob-ridge"></span>
+              </div>
             </div>
-            <div id="steer-knob" class="steer-knob"></div>
           </div>
         </div>
 
@@ -149,29 +194,59 @@
           <canvas id="cluster-canvas" class="cluster-canvas"></canvas>
         </div>
 
-        <!-- Bottom-Right: Handbrake + N2O + Brake & Throttle Pedals -->
+        <!-- Bottom-Right: Ergonomic Right-Thumb Arc Control Deck (Drilled Aluminum Pedals + Knurled HBK + Push-to-Pass N2O) -->
         <div class="pedal-cluster">
-          <div class="aux-row">
-            <button id="btn-handbrake" class="ctrl-btn aux-btn handbrake-btn" type="button" aria-label="手煞車漂移">
-              <span class="aux-code">HBK</span>
-              <span class="aux-label">手煞漂移</span>
+          <!-- Upper Ergonomic Arc Row: HBK Lever staggered inward along thumb sweep, Round N2O Button at upper-right apex -->
+          <div class="aux-arc-row">
+            <button id="btn-handbrake" class="ctrl-btn handbrake-lever" type="button" aria-label="手煞車漂移">
+              <span class="hbk-band"></span>
+              <span class="hbk-knurl"></span>
+              <span class="hbk-text-col">
+                <span class="aux-code">HBK</span>
+                <span class="aux-label">手煞漂移</span>
+              </span>
             </button>
-            <button id="btn-nitrous" class="ctrl-btn aux-btn nitrous-btn" type="button" aria-label="氮氣加速">
+
+            <button id="btn-nitrous" class="ctrl-btn nitrous-trigger" type="button" aria-label="氮氣增壓">
+              <svg class="n2o-ring-svg" viewBox="0 0 68 68" aria-hidden="true">
+                <circle class="n2o-ring-bg" cx="34" cy="34" r="29" />
+                <circle id="n2o-btn-ring" class="n2o-ring-fg" cx="34" cy="34" r="29" />
+              </svg>
               <span id="n2o-btn-fill" class="n2o-fill"></span>
-              <span class="aux-code">N2O</span>
-              <span id="n2o-btn-pct" class="aux-label">100%</span>
+              <span class="n2o-cap">
+                <span class="aux-code">N2O</span>
+                <span id="n2o-btn-pct" class="aux-label">100%</span>
+              </span>
             </button>
           </div>
+
+          <!-- Lower Physical Pedals Row: Wide Machined Brake Pad + Tall Sculpted Billet-Aluminum Accelerator -->
           <div class="pedals-row">
             <button id="btn-brake" class="ctrl-btn pedal-btn brake-pedal" type="button" aria-label="煞車與倒車">
-              <span class="pedal-tread"></span>
-              <span class="pedal-title">煞車</span>
-              <span class="pedal-sub">倒車</span>
+              <span class="brake-status-bar"></span>
+              <span class="brake-pad-ribs">
+                <span></span><span></span><span></span><span></span>
+              </span>
+              <span class="pedal-bolts">
+                <i></i><i></i>
+              </span>
+              <span class="pedal-footer">
+                <span class="pedal-title">煞車</span>
+                <span class="pedal-sub">BRAKE · R</span>
+              </span>
             </button>
+
             <button id="btn-throttle" class="ctrl-btn pedal-btn throttle-pedal" type="button" aria-label="油門加速">
-              <span class="pedal-tread"></span>
-              <span class="pedal-title">油門</span>
-              <span class="pedal-sub">加速</span>
+              <span class="gas-holes">
+                <i></i><i></i><i></i><i></i><i></i><i></i>
+              </span>
+              <span class="gas-rubber-slats">
+                <span></span><span></span><span></span>
+              </span>
+              <span class="pedal-footer">
+                <span class="pedal-title">油門</span>
+                <span class="pedal-sub">GAS</span>
+              </span>
             </button>
           </div>
         </div>

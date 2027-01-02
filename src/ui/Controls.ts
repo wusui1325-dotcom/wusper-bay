@@ -54,16 +54,24 @@ export class Controls {
   private readonly steerWheelPad: HTMLElement;
   private readonly steerWheelGraphic: HTMLElement;
   private readonly steerSliderPad: HTMLElement;
+  private readonly steerRailSlot: HTMLElement;
+  private readonly steerFillBar: HTMLElement;
+  private readonly steerPctReadout: HTMLElement;
   private readonly steerKnob: HTMLElement;
   private readonly lblSteerLayout: HTMLElement;
+  private readonly quickSteerTabs: NodeListOf<HTMLButtonElement>;
 
   constructor(canvas: HTMLCanvasElement, callbacks: ControlCallbacks) {
     this.steerButtonsPad = document.getElementById('steer-buttons-pad')!;
     this.steerWheelPad = document.getElementById('steer-wheel-pad')!;
     this.steerWheelGraphic = document.getElementById('virtual-wheel-graphic')!;
     this.steerSliderPad = document.getElementById('steer-slider-pad')!;
+    this.steerRailSlot = this.steerSliderPad.querySelector('.steer-rail-slot') as HTMLElement;
+    this.steerFillBar = document.getElementById('steer-fill-bar')!;
+    this.steerPctReadout = document.getElementById('steer-pct-readout')!;
     this.steerKnob = document.getElementById('steer-knob')!;
     this.lblSteerLayout = document.getElementById('lbl-steer-mode')!;
+    this.quickSteerTabs = document.querySelectorAll('.steer-mode-tab');
 
     this.bindKeyboard(callbacks);
     this.bindTouchControls(callbacks);
@@ -78,12 +86,15 @@ export class Controls {
     this.steerWheelPad.classList.toggle('hidden', mode.id !== 'wheel');
     this.steerSliderPad.classList.toggle('hidden', mode.id !== 'slider');
     this.lblSteerLayout.textContent = mode.label;
+    this.quickSteerTabs.forEach((tab) => {
+      tab.classList.toggle('active', tab.dataset.mode === mode.id);
+    });
     this.leftBtnActive = false;
     this.rightBtnActive = false;
     this.sliderValue = 0;
     this.wheelValue = 0;
     this.wheelAccumRad = 0;
-    this.updateSliderVisual(0);
+    this.updateSliderVisual(0, 0);
     this.updateWheelVisual(0);
   }
 
@@ -133,15 +144,30 @@ export class Controls {
     this.wheelValue = 0;
     this.wheelAccumRad = 0;
     this.orbitPointerId = null;
-    this.updateSliderVisual(0);
+    this.updateSliderVisual(0, 0);
     this.updateWheelVisual(0);
     document.querySelectorAll('.ctrl-btn.pressed').forEach((el) => el.classList.remove('pressed'));
   }
 
-  private updateSliderVisual(val: number): void {
-    const rect = this.steerSliderPad.getBoundingClientRect();
-    const maxTravel = Math.max(36, rect.width * 0.5 - 32);
-    this.steerKnob.style.transform = `translateX(${(val * maxTravel).toFixed(1)}px)`;
+  private updateSliderVisual(rawVal: number, mappedVal: number): void {
+    const rect = this.steerRailSlot.getBoundingClientRect();
+    const knobW = this.steerKnob.offsetWidth || 42;
+    const maxTravel = Math.max(34, (rect.width - knobW) * 0.5 - 3);
+    this.steerKnob.style.transform = `translateX(${(rawVal * maxTravel).toFixed(1)}px)`;
+    this.steerKnob.classList.toggle('active', Math.abs(rawVal) > 0.025);
+
+    const pct = Math.min(50, Math.abs(rawVal) * 50);
+    if (pct < 1.2) {
+      this.steerFillBar.style.width = '0%';
+      this.steerPctReadout.textContent = 'CENTER';
+      this.steerPctReadout.classList.remove('active');
+    } else {
+      this.steerFillBar.style.width = `${pct.toFixed(1)}%`;
+      this.steerFillBar.style.left = rawVal < 0 ? `${(50 - pct).toFixed(1)}%` : '50%';
+      const displayPct = Math.round(Math.abs(mappedVal) * 100);
+      this.steerPctReadout.textContent = `${rawVal < 0 ? 'L' : 'R'} ${displayPct}%`;
+      this.steerPctReadout.classList.add('active');
+    }
   }
 
   private updateWheelVisual(val: number): void {
@@ -150,6 +176,20 @@ export class Controls {
   }
 
   private bindTouchControls(cb: ControlCallbacks): void {
+    // 0) Quick 1-Tap Steer Mode Switcher above Left Steering Deck
+    this.quickSteerTabs.forEach((tab) => {
+      tab.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        cb.onUserGesture();
+        const idx = STEER_LAYOUTS.findIndex((m) => m.id === tab.dataset.mode);
+        if (idx >= 0) {
+          this.layoutIndex = idx;
+          this.applySteerLayout();
+        }
+      });
+    });
+
     // 1) Multi-touch Hold Buttons (guaranteed independent pointerId sets!)
     const bindHoldBtn = (id: string, onChange: (down: boolean) => void) => {
       const el = document.getElementById(id)!;
@@ -191,15 +231,16 @@ export class Controls {
     bindHoldBtn('btn-handbrake', (d) => (this.handbrakeActive = d));
     bindHoldBtn('btn-nitrous', (d) => (this.nitrousActive = d));
 
-    // 2) Analog Precision Slider
+    // 2) Calibrated Proportional Analog Slider (Ultra-fine control around 10%-50% for micro-drifting!)
     const computeSlider = (clientX: number) => {
-      const rect = this.steerSliderPad.getBoundingClientRect();
+      const rect = this.steerRailSlot.getBoundingClientRect();
       const cx = rect.left + rect.width * 0.5;
-      const half = Math.max(28, rect.width * 0.5 - 20);
+      const half = Math.max(30, rect.width * 0.5 - 22);
       const raw = Math.max(-1, Math.min(1, (clientX - cx) / half));
       const abs = Math.abs(raw);
-      this.sliderValue = abs < 0.05 ? 0 : Math.sign(raw) * Math.pow((abs - 0.05) / 0.95, 1.12);
-      this.updateSliderVisual(raw);
+      const deadzone = 0.025;
+      this.sliderValue = abs < deadzone ? 0 : Math.sign(raw) * Math.pow((abs - deadzone) / (1 - deadzone), 1.14);
+      this.updateSliderVisual(raw, this.sliderValue);
     };
 
     this.steerSliderPad.addEventListener('pointerdown', (e) => {
@@ -223,7 +264,7 @@ export class Controls {
       if (e.pointerId !== this.sliderPointerId) return;
       this.sliderPointerId = null;
       this.sliderValue = 0;
-      this.updateSliderVisual(0);
+      this.updateSliderVisual(0, 0);
     };
     this.steerSliderPad.addEventListener('pointerup', endSlider);
     this.steerSliderPad.addEventListener('pointercancel', endSlider);

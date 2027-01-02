@@ -365,7 +365,8 @@ body,
 }
 
 /* ============================================================================
-   BOTTOM DRIVING DECK (Edge-Safe Controls + Slim Non-Blocking Telemetry Strip)
+   BOTTOM DRIVING DECK (Ergonomic Thumb-Arc Layout + Physical Motorsport Hardware)
+   Zero neon, zero cyberpunk — Porsche GT3 / Fanatec machined aluminum & rubber aesthetic
    ============================================================================ */
 .hud-bottom-deck {
   display: grid;
@@ -373,25 +374,58 @@ body,
   align-items: end;
   gap: 14px;
   width: 100%;
+  padding-bottom: 4px;
 }
 
-/* --- LEFT: STEERING CLUSTER --- */
+/* --- LEFT: ERGONOMIC STEERING CLUSTER + QUICK 1-TAP MODE SWITCHER --- */
 .steer-cluster {
   grid-column: 1;
   justify-self: start;
   pointer-events: auto;
   display: flex;
-  align-items: flex-end;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.steer-mode-switch {
+  display: inline-flex;
+  padding: 2px;
+  border-radius: 7px;
+  background: rgba(16, 19, 24, 0.72);
+  border: 1px solid rgba(214, 222, 232, 0.16);
+  backdrop-filter: blur(8px);
+  gap: 2px;
+}
+
+.steer-mode-tab {
+  border: none;
+  background: transparent;
+  color: rgba(188, 198, 210, 0.68);
+  font-family: var(--font-sans);
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 3.5px 9px;
+  border-radius: 5px;
+  cursor: pointer;
+  touch-action: none;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+
+.steer-mode-tab.active {
+  background: linear-gradient(180deg, rgba(220, 228, 238, 0.22), rgba(160, 172, 186, 0.14));
+  color: #f2f5f9;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22);
 }
 
 .steer-buttons-pad {
   display: flex;
-  gap: 12px;
+  gap: 14px;
 }
 
 .ctrl-btn {
-  border: 1px solid var(--border-metal);
-  background: var(--bg-panel);
+  border: 1px solid rgba(220, 228, 238, 0.24);
+  background: linear-gradient(180deg, rgba(38, 44, 53, 0.84) 0%, rgba(20, 24, 30, 0.90) 100%);
   color: var(--text-main);
   font-family: var(--font-sans);
   cursor: pointer;
@@ -401,35 +435,84 @@ body,
   justify-content: center;
   touch-action: none;
   backdrop-filter: blur(8px);
-  transition: transform 0.08s ease, background 0.08s ease, border-color 0.08s ease;
+  box-shadow:
+    0 6px 18px rgba(0, 0, 0, 0.42),
+    inset 0 1px 0 rgba(255, 255, 255, 0.18),
+    inset 0 -2px 5px rgba(0, 0, 0, 0.35);
+  transition: transform 0.065s ease, background 0.08s ease, border-color 0.08s ease, box-shadow 0.065s ease;
 }
 
 .ctrl-btn.pressed {
-  background: var(--bg-panel-press);
-  border-color: var(--border-metal-strong);
-  transform: scale(0.95);
+  transform: translateY(2.5px) scale(0.965);
+  border-color: rgba(235, 241, 248, 0.48);
+  box-shadow:
+    0 2px 6px rgba(0, 0, 0, 0.55),
+    inset 0 2px 6px rgba(0, 0, 0, 0.45);
 }
 
+/* Sculpted CNC Machined Steering Paddles */
 .steer-btn {
-  width: 78px;
-  height: 78px;
-  border-radius: 13px;
+  position: relative;
+  width: 82px;
+  height: 76px;
   gap: 2px;
+  overflow: hidden;
+}
+
+.steer-left-paddle {
+  border-radius: 16px 10px 10px 16px;
+  background: linear-gradient(155deg, rgba(58, 66, 78, 0.82) 0%, rgba(24, 28, 35, 0.92) 65%, rgba(16, 19, 24, 0.94) 100%);
+}
+
+.steer-right-paddle {
+  border-radius: 10px 16px 16px 10px;
+  background: linear-gradient(205deg, rgba(58, 66, 78, 0.82) 0%, rgba(24, 28, 35, 0.92) 65%, rgba(16, 19, 24, 0.94) 100%);
+}
+
+.paddle-grip-lines {
+  position: absolute;
+  top: 9px;
+  bottom: 9px;
+  width: 5px;
+  border-radius: 2px;
+  background: repeating-linear-gradient(
+    to bottom,
+    rgba(230, 236, 244, 0.24) 0px,
+    rgba(230, 236, 244, 0.24) 2px,
+    transparent 2px,
+    transparent 5px
+  );
+  pointer-events: none;
+}
+
+.steer-left-paddle .paddle-grip-lines {
+  left: 8px;
+}
+
+.steer-right-paddle .paddle-grip-lines {
+  right: 8px;
+}
+
+.steer-btn.pressed {
+  background: linear-gradient(180deg, rgba(72, 82, 96, 0.92) 0%, rgba(36, 42, 52, 0.96) 100%);
 }
 
 .btn-sub {
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 600;
-  color: var(--text-muted);
+  letter-spacing: 0.04em;
+  color: rgba(196, 206, 218, 0.78);
 }
 
-/* Virtual Steering Wheel */
+/* Virtual Motorsport Steering Wheel */
 .steer-wheel-pad {
-  width: 138px;
-  height: 138px;
+  position: relative;
+  width: 144px;
+  height: 144px;
   border-radius: 50%;
-  background: rgba(16, 19, 24, 0.68);
-  border: 1px solid var(--border-metal);
+  background: radial-gradient(circle at 50% 42%, rgba(30, 35, 43, 0.62), rgba(14, 17, 22, 0.78));
+  border: 1px solid rgba(214, 222, 232, 0.22);
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.14);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -437,9 +520,17 @@ body,
   backdrop-filter: blur(6px);
 }
 
+.wheel-degree-ring {
+  position: absolute;
+  inset: 4px;
+  border-radius: 50%;
+  border: 1px dashed rgba(214, 222, 232, 0.16);
+  pointer-events: none;
+}
+
 .virtual-wheel-graphic {
-  width: 120px;
-  height: 120px;
+  width: 126px;
+  height: 126px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -449,26 +540,83 @@ body,
 .wheel-svg {
   width: 100%;
   height: 100%;
+  filter: drop-shadow(0 4px 10px rgba(0, 0, 0, 0.45));
 }
 
-/* Analog Precision Slider */
+/* Calibrated Proportional Analog Steering Slider (Wider Travel + Recessed Rail + Live % Feedback) */
 .steer-slider-pad {
-  position: relative;
-  width: 204px;
-  height: 64px;
+  width: 232px;
+  padding: 7px 10px 9px;
   border-radius: 13px;
-  background: var(--bg-panel);
-  border: 1px solid var(--border-metal);
+  background: linear-gradient(180deg, rgba(32, 37, 45, 0.86) 0%, rgba(18, 21, 27, 0.92) 100%);
+  border: 1px solid rgba(218, 226, 236, 0.24);
+  box-shadow:
+    0 7px 20px rgba(0, 0, 0, 0.44),
+    inset 0 1px 0 rgba(255, 255, 255, 0.16);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  touch-action: none;
+  backdrop-filter: blur(10px);
+}
+
+.steer-slider-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 4px;
+  pointer-events: none;
+}
+
+.steer-scale-lbl {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 700;
+  color: rgba(180, 190, 204, 0.6);
+}
+
+.steer-pct-readout {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  color: rgba(188, 198, 210, 0.72);
+  font-variant-numeric: tabular-nums;
+}
+
+.steer-pct-readout.active {
+  color: #edf2f8;
+}
+
+.steer-rail-slot {
+  position: relative;
+  width: 100%;
+  height: 44px;
+  border-radius: 9px;
+  background: linear-gradient(180deg, rgba(10, 12, 16, 0.92) 0%, rgba(20, 24, 31, 0.88) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  box-shadow: inset 0 3px 8px rgba(0, 0, 0, 0.65);
   display: flex;
   align-items: center;
   justify-content: center;
-  touch-action: none;
-  backdrop-filter: blur(8px);
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.steer-fill-bar {
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  left: 50%;
+  width: 0%;
+  border-radius: 5px;
+  background: linear-gradient(180deg, rgba(214, 224, 236, 0.28), rgba(164, 178, 194, 0.16));
+  pointer-events: none;
 }
 
 .steer-track-ticks {
   position: absolute;
-  inset: 0 20px;
+  inset: 0 14px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -481,38 +629,47 @@ body,
   background: rgba(255, 255, 255, 0.16);
 }
 
+.steer-track-ticks span.mid-tick {
+  height: 14px;
+  background: rgba(255, 255, 255, 0.28);
+}
+
 .steer-track-ticks span.center-tick {
-  height: 16px;
-  background: rgba(255, 255, 255, 0.36);
-}
-
-.steer-arrows-hint {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  width: 100%;
-  padding: 0 12px;
-  color: var(--text-muted);
-  pointer-events: none;
-}
-
-.steer-caption {
-  font-family: var(--font-mono);
-  font-size: 10px;
-  font-weight: 600;
-  letter-spacing: 0.18em;
+  width: 2.5px;
+  height: 22px;
+  border-radius: 1px;
+  background: #c9382b;
 }
 
 .steer-knob {
-  position: absolute;
-  width: 44px;
-  height: 44px;
-  border-radius: 9px;
-  background: linear-gradient(180deg, #dde3eb, #aeb7c4);
-  border: 1px solid rgba(255, 255, 255, 0.5);
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45);
+  position: relative;
+  z-index: 2;
+  width: 42px;
+  height: 36px;
+  border-radius: 7px;
+  background: linear-gradient(180deg, #e4e9f0 0%, #bcc5d0 52%, #97a1ae 100%);
+  border: 1px solid rgba(255, 255, 255, 0.68);
+  box-shadow:
+    0 4px 12px rgba(0, 0, 0, 0.55),
+    inset 0 1px 0 rgba(255, 255, 255, 0.85);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
   pointer-events: none;
   will-change: transform;
+}
+
+.steer-knob.active {
+  background: linear-gradient(180deg, #f2f5f9 0%, #ced6e0 55%, #a8b2be 100%);
+}
+
+.knob-ridge {
+  width: 2px;
+  height: 16px;
+  border-radius: 1px;
+  background: rgba(34, 40, 49, 0.45);
+  box-shadow: 1px 0 0 rgba(255, 255, 255, 0.45);
 }
 
 /* --- CENTER: ULTRA-COMPACT LOW-PROFILE TELEMETRY STRIP --- */
@@ -520,7 +677,7 @@ body,
   justify-self: center;
   pointer-events: none;
   border-radius: 10px;
-  background: rgba(14, 17, 22, 0.72);
+  background: rgba(14, 17, 22, 0.74);
   border: 1px solid var(--border-metal);
   padding: 2px 4px;
   backdrop-filter: blur(8px);
@@ -533,8 +690,6 @@ body,
   height: 54px;
 }
 
-/* In Cockpit view, dock the slim strip cleanly to the TOP-CENTER visor (over the roof header)
-   so 100% of the steering wheel, airbag, spokes, and Tesla emblem are completely unobstructed! */
 .hud-root.cockpit-mode .cluster-shell {
   position: fixed;
   top: var(--safe-top);
@@ -549,7 +704,7 @@ body,
   top: 56px;
 }
 
-/* --- RIGHT: HANDBRAKE + N2O + PEDALS --- */
+/* --- RIGHT: ERGONOMIC THUMB-ARC HARDWARE PEDAL & TRIGGER CLUSTER --- */
 .pedal-cluster {
   grid-column: 3;
   justify-self: end;
@@ -557,55 +712,111 @@ body,
   display: flex;
   flex-direction: column;
   align-items: flex-end;
-  gap: 9px;
+  gap: 12px;
 }
 
-.aux-row {
+/* Upper Ergonomic Arc: HBK Lever staggered slightly inward & lower along natural thumb sweep;
+   Circular Push-to-Pass N2O trigger sits cleanly above the Accelerator at upper-right thumb reach! */
+.aux-arc-row {
   display: flex;
-  gap: 9px;
+  align-items: flex-end;
+  gap: 16px;
+  padding-right: 4px;
 }
 
-.aux-btn {
+/* Machined Hydraulic Handbrake Pull Lever */
+.handbrake-lever {
   position: relative;
-  overflow: hidden;
-  width: 78px;
-  height: 46px;
+  flex-direction: row;
+  justify-content: flex-start;
+  align-items: center;
+  width: 96px;
+  height: 48px;
+  padding: 0 11px 0 0;
+  gap: 8px;
   border-radius: 10px;
-  gap: 1px;
+  overflow: hidden;
+  transform: translate(-10px, 6px); /* Natural inward-arc ergonomic stagger above Brake/Gas gap */
+  background: linear-gradient(180deg, rgba(46, 51, 59, 0.90) 0%, rgba(22, 26, 32, 0.95) 100%);
+  border: 1px solid rgba(201, 56, 43, 0.52);
 }
 
-.aux-code {
+.hbk-band {
+  width: 6px;
+  height: 100%;
+  background: linear-gradient(180deg, #d14336 0%, #99241b 100%);
+  flex-shrink: 0;
+}
+
+.hbk-knurl {
+  width: 14px;
+  height: 28px;
+  border-radius: 3px;
+  background: repeating-linear-gradient(
+    to bottom,
+    rgba(218, 226, 236, 0.24) 0px,
+    rgba(218, 226, 236, 0.24) 2px,
+    rgba(10, 12, 16, 0.45) 2px,
+    rgba(10, 12, 16, 0.45) 4px
+  );
+  flex-shrink: 0;
+}
+
+.hbk-text-col {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  line-height: 1.15;
+}
+
+.handbrake-lever.pressed {
+  transform: translate(-10px, 9px) scale(0.96);
+  background: linear-gradient(180deg, rgba(182, 46, 36, 0.92) 0%, rgba(128, 28, 22, 0.96) 100%);
+  border-color: #e66053;
+}
+
+.handbrake-lever.pressed .aux-label {
+  color: #f6e7e5;
+}
+
+/* Circular Steering-Wheel Push-to-Pass N2O Button (with Live Radial SVG Charge Ring) */
+.nitrous-trigger {
   position: relative;
+  width: 64px;
+  height: 64px;
+  border-radius: 50%;
+  padding: 0;
+  overflow: hidden;
+  background: radial-gradient(circle at 38% 30%, #3a4a5e 0%, #1d2633 65%, #121720 100%);
+  border: 2px solid rgba(176, 194, 214, 0.34);
+  box-shadow:
+    0 6px 18px rgba(0, 0, 0, 0.48),
+    inset 0 2px 3px rgba(255, 255, 255, 0.20),
+    inset 0 -3px 6px rgba(0, 0, 0, 0.55);
+}
+
+.n2o-ring-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  transform: rotate(-90deg);
+  pointer-events: none;
   z-index: 2;
-  font-family: var(--font-mono);
-  font-size: 12.5px;
-  font-weight: 700;
-  letter-spacing: 0.08em;
 }
 
-.aux-label {
-  position: relative;
-  z-index: 2;
-  font-size: 9.5px;
-  font-weight: 600;
-  color: var(--text-muted);
+.n2o-ring-bg {
+  fill: none;
+  stroke: rgba(255, 255, 255, 0.12);
+  stroke-width: 3.5;
 }
 
-.handbrake-btn {
-  border-color: rgba(201, 56, 43, 0.45);
-}
-
-.handbrake-btn.pressed {
-  background: rgba(201, 56, 43, 0.88);
-  border-color: #e05347;
-}
-
-.handbrake-btn.pressed .aux-label {
-  color: #fff;
-}
-
-.nitrous-btn {
-  border-color: rgba(47, 126, 199, 0.5);
+.n2o-ring-fg {
+  fill: none;
+  stroke: #4c93d4;
+  stroke-width: 3.5;
+  stroke-linecap: round;
+  transition: stroke-dashoffset 0.08s linear, stroke 0.12s ease;
 }
 
 .n2o-fill {
@@ -614,97 +825,223 @@ body,
   right: 0;
   bottom: 0;
   height: 100%;
-  background: rgba(47, 126, 199, 0.34);
+  background: rgba(47, 126, 199, 0.16);
   z-index: 1;
-  transition: height 0.08s linear;
+  pointer-events: none;
 }
 
-.nitrous-btn.n2o-active,
-.nitrous-btn.pressed {
-  border-color: #6ab0ed;
-  background: rgba(34, 88, 142, 0.9);
+.n2o-cap {
+  position: relative;
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  line-height: 1.1;
 }
 
-.nitrous-btn.n2o-active .aux-label,
-.nitrous-btn.pressed .aux-label {
-  color: #eef5fc;
+.aux-code {
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: #edf2f8;
 }
 
+.aux-label {
+  font-size: 9.5px;
+  font-weight: 600;
+  color: rgba(188, 200, 214, 0.78);
+}
+
+.nitrous-trigger.n2o-active,
+.nitrous-trigger.pressed {
+  background: radial-gradient(circle at 42% 38%, #3c79b5 0%, #204973 70%, #152f4c 100%);
+  border-color: #82bcf0;
+}
+
+.nitrous-trigger.n2o-active .n2o-ring-fg,
+.nitrous-trigger.pressed .n2o-ring-fg {
+  stroke: #cfe6fa;
+}
+
+.nitrous-trigger.n2o-active .aux-label,
+.nitrous-trigger.pressed .aux-label {
+  color: #edf5fc;
+}
+
+/* Lower Physical Motorsport Pedals Row */
 .pedals-row {
   display: flex;
   align-items: flex-end;
-  gap: 10px;
+  gap: 14px;
 }
 
 .pedal-btn {
-  border-radius: 12px;
-  justify-content: flex-end;
-  padding-bottom: 10px;
-  gap: 2px;
   position: relative;
+  justify-content: space-between;
+  padding: 10px 9px 9px;
   overflow: hidden;
+  transform-origin: bottom center;
 }
 
+/* Wide Machined Steel & Ribbed-Rubber Automotive Brake Pedal */
 .brake-pedal {
-  width: 78px;
-  height: 74px;
-  border-color: rgba(201, 56, 43, 0.36);
+  width: 90px;
+  height: 78px;
+  border-radius: 10px 10px 13px 13px;
+  background: linear-gradient(180deg, #4b525d 0%, #2b3038 45%, #1c2026 100%);
+  border: 1.5px solid rgba(214, 222, 232, 0.30);
+  box-shadow:
+    0 8px 20px rgba(0, 0, 0, 0.48),
+    inset 0 2px 0 rgba(255, 255, 255, 0.24),
+    inset 0 -4px 8px rgba(0, 0, 0, 0.50);
+}
+
+.brake-status-bar {
+  position: absolute;
+  top: 0;
+  left: 10px;
+  right: 10px;
+  height: 3.5px;
+  border-radius: 0 0 3px 3px;
+  background: rgba(201, 56, 43, 0.45);
+  transition: background 0.08s ease;
+}
+
+.brake-pad-ribs {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 4.5px;
+  padding: 3px 4px 0;
+  pointer-events: none;
+}
+
+.brake-pad-ribs span {
+  display: block;
+  width: 100%;
+  height: 5.5px;
+  border-radius: 2px;
+  background: linear-gradient(180deg, #16191e 0%, #242931 100%);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+.pedal-bolts {
+  position: absolute;
+  left: 7px;
+  right: 7px;
+  top: 7px;
+  display: flex;
+  justify-content: space-between;
+  pointer-events: none;
+}
+
+.pedal-bolts i {
+  width: 4.5px;
+  height: 4.5px;
+  border-radius: 50%;
+  background: rgba(16, 19, 24, 0.78);
+  border: 1px solid rgba(226, 234, 244, 0.28);
 }
 
 .brake-pedal.pressed {
-  background: rgba(168, 42, 34, 0.86);
+  transform: perspective(260px) rotateX(11deg) translateY(3px);
+  background: linear-gradient(180deg, #682824 0%, #3d1917 55%, #261110 100%);
   border-color: #d95246;
 }
 
+.brake-pedal.pressed .brake-status-bar {
+  background: #e64a3e;
+}
+
+/* Tall Sculpted Organ-Style CNC Billet-Aluminum Accelerator Pedal */
 .throttle-pedal {
   width: 74px;
-  height: 96px;
-  border-color: rgba(214, 222, 232, 0.32);
+  height: 114px;
+  border-radius: 13px 13px 9px 9px;
+  background: linear-gradient(170deg, #adb6c2 0%, #687280 34%, #3c434e 76%, #242931 100%);
+  border: 1.5px solid rgba(236, 242, 248, 0.44);
+  box-shadow:
+    0 9px 22px rgba(0, 0, 0, 0.50),
+    inset 0 2px 1px rgba(255, 255, 255, 0.50),
+    inset 0 -5px 10px rgba(0, 0, 0, 0.50);
+}
+
+.gas-holes {
+  display: grid;
+  grid-template-columns: repeat(2, 8.5px);
+  gap: 6px 15px;
+  justify-content: center;
+  padding-top: 2px;
+  pointer-events: none;
+}
+
+.gas-holes i {
+  width: 8.5px;
+  height: 8.5px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 40% 35%, #181c22 0%, #0b0d11 100%);
+  border: 1px solid rgba(240, 245, 252, 0.42);
+  box-shadow: inset 0 2px 3px rgba(0, 0, 0, 0.85);
+}
+
+.gas-rubber-slats {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 4.5px;
+  padding: 2px 7px;
+  pointer-events: none;
+}
+
+.gas-rubber-slats span {
+  display: block;
+  width: 100%;
+  height: 4px;
+  border-radius: 2px;
+  background: rgba(18, 21, 27, 0.78);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.22);
 }
 
 .throttle-pedal.pressed {
-  background: rgba(226, 233, 242, 0.28);
-  border-color: #f0f4f8;
+  transform: perspective(260px) rotateX(12deg) translateY(3.5px);
+  background: linear-gradient(170deg, #cfd7e0 0%, #8691a0 36%, #4b5360 78%, #2e343e 100%);
+  border-color: #f4f7fb;
 }
 
-.pedal-tread {
-  position: absolute;
-  top: 9px;
-  left: 13px;
-  right: 13px;
-  height: 36%;
-  border-radius: 4px;
-  background: repeating-linear-gradient(
-    to bottom,
-    rgba(255, 255, 255, 0.16) 0px,
-    rgba(255, 255, 255, 0.16) 3px,
-    transparent 3px,
-    transparent 8px
-  );
+.pedal-footer {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  line-height: 1.1;
   pointer-events: none;
 }
 
 .pedal-title {
-  font-size: 13.5px;
+  font-size: 13px;
   font-weight: 700;
-  color: var(--text-main);
+  color: #f3f6fa;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.65);
 }
 
 .pedal-sub {
-  font-size: 9.5px;
-  font-weight: 500;
-  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  color: rgba(220, 228, 238, 0.76);
 }
 
 /* ============================================================================
-   RESPONSIVE: LANDSCAPE PHONES & TABLETS (Keep Safe Insets Strict!)
+   RESPONSIVE: LANDSCAPE PHONES & TABLETS (Keep Android Gesture Insets Strict!)
    ============================================================================ */
 @media (max-height: 540px) {
   :root {
     --safe-top: max(12px, calc(env(safe-area-inset-top, 0px) + 10px));
     --safe-bottom: max(26px, calc(env(safe-area-inset-bottom, 0px) + 20px));
-    --safe-left: max(44px, calc(env(safe-area-inset-left, 0px) + 34px));
-    --safe-right: max(44px, calc(env(safe-area-inset-right, 0px) + 34px));
+    --safe-left: max(46px, calc(env(safe-area-inset-left, 0px) + 34px));
+    --safe-right: max(46px, calc(env(safe-area-inset-right, 0px) + 34px));
   }
 
   .hud-pill {
@@ -723,33 +1060,71 @@ body,
   }
 
   .steer-btn {
-    width: 68px;
-    height: 68px;
+    width: 72px;
+    height: 66px;
+  }
+
+  .steer-slider-pad {
+    width: 198px;
+    padding: 6px 8px 7px;
+  }
+
+  .steer-rail-slot {
+    height: 38px;
+  }
+
+  .steer-knob {
+    width: 36px;
+    height: 31px;
   }
 
   .steer-wheel-pad {
-    width: 118px;
-    height: 118px;
+    width: 120px;
+    height: 120px;
   }
 
   .virtual-wheel-graphic {
-    width: 100px;
-    height: 100px;
+    width: 104px;
+    height: 104px;
   }
 
-  .aux-btn {
-    width: 70px;
+  .pedal-cluster {
+    gap: 9px;
+  }
+
+  .aux-arc-row {
+    gap: 12px;
+  }
+
+  .handbrake-lever {
+    width: 86px;
     height: 42px;
+    transform: translate(-8px, 5px);
+  }
+
+  .handbrake-lever.pressed {
+    transform: translate(-8px, 7.5px) scale(0.96);
+  }
+
+  .nitrous-trigger {
+    width: 56px;
+    height: 56px;
+  }
+
+  .pedals-row {
+    gap: 11px;
   }
 
   .brake-pedal {
-    width: 70px;
-    height: 64px;
+    width: 78px;
+    height: 68px;
+    padding: 8px 7px 7px;
   }
 
   .throttle-pedal {
-    width: 68px;
-    height: 84px;
+    width: 66px;
+    height: 98px;
+    padding: 8px 7px 7px;
   }
 }
 
@@ -807,6 +1182,7 @@ body,
   .pedal-cluster {
     grid-column: 2;
     grid-row: 2;
+    gap: 9px;
   }
 
   .steer-btn {
@@ -819,22 +1195,35 @@ body,
   }
 
   .steer-slider-pad {
-    width: 146px;
-    height: 58px;
+    width: 152px;
   }
 
-  .aux-btn {
-    width: 64px;
-    height: 42px;
+  .handbrake-lever {
+    width: 78px;
+    height: 40px;
+    transform: translate(-4px, 4px);
+  }
+
+  .handbrake-lever.pressed {
+    transform: translate(-4px, 6.5px) scale(0.96);
+  }
+
+  .nitrous-trigger {
+    width: 52px;
+    height: 52px;
+  }
+
+  .pedals-row {
+    gap: 10px;
   }
 
   .brake-pedal {
-    width: 64px;
+    width: 68px;
     height: 64px;
   }
 
   .throttle-pedal {
-    width: 64px;
-    height: 82px;
+    width: 62px;
+    height: 90px;
   }
 }

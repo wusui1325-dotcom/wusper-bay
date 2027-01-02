@@ -336,11 +336,14 @@ async function bootstrap() {
       t.reversingLights,
       frameDt,
       t.speedKmh,
-      t.brake
+      t.brake,
+      t.chassisPitchRad,
+      t.chassisRollRad,
+      t.chassisHeaveM
     );
 
     // 4) Camera, Effects, Dynamic Sun Shadow Frustum, & Audio
-    cameraRig.update(frameDt, vehicle, carModel.chassisGroup);
+    cameraRig.update(frameDt, vehicle, carModel.bodyShellGroup);
     effects.update(
       frameDt,
       vehicle.renderPos,

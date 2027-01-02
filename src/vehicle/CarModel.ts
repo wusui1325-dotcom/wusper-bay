@@ -128,6 +128,9 @@ function addBoxProjectedUVs(geo: THREE.BufferGeometry, scale: number, horizontal
 export class CarModel {
   public readonly root = new THREE.Group();
   public readonly chassisGroup = new THREE.Group();
+  // Sprung body assembly pivoted around real pitch/roll center (0, 0.44, 0.04) so wheels stay 100% glued to ground!
+  public readonly bodyPivotGroup = new THREE.Group();
+  public readonly bodyShellGroup = new THREE.Group();
   public readonly exteriorGroup = new THREE.Group();
   public readonly interiorGroup = new THREE.Group();
 
@@ -164,8 +167,15 @@ export class CarModel {
 
   constructor() {
     this.root.add(this.chassisGroup);
-    this.chassisGroup.add(this.exteriorGroup);
-    this.chassisGroup.add(this.interiorGroup);
+
+    this.bodyPivotGroup.position.set(0, 0.44, 0.04);
+    this.bodyPivotGroup.rotation.order = 'YXZ';
+    this.bodyShellGroup.position.set(0, -0.44, -0.04);
+    this.bodyPivotGroup.add(this.bodyShellGroup);
+    this.chassisGroup.add(this.bodyPivotGroup);
+
+    this.bodyShellGroup.add(this.exteriorGroup);
+    this.bodyShellGroup.add(this.interiorGroup);
 
     const makeWheelRig = (x: number, y: number, z: number): WheelRig => {
       const suspensionGroup = new THREE.Group();
@@ -191,19 +201,19 @@ export class CarModel {
       rr: makeWheelRig(-0.792, 0.337, -1.3825),
     };
 
-    // Clean warm-white LED headlights (off by default in daylight, toggleable)
+    // Clean warm-white LED headlights attached to sprung body so beam pitches naturally on launch/brake!
     this.headLightL = new THREE.SpotLight(0xf6f8ff, 0, 90, Math.PI * 0.24, 0.55, 1.35);
     this.headLightL.position.set(0.65, 0.68, 2.25);
     const tgtL = new THREE.Object3D();
     tgtL.position.set(0.45, 0.15, 24);
-    this.chassisGroup.add(this.headLightL, tgtL);
+    this.bodyShellGroup.add(this.headLightL, tgtL);
     this.headLightL.target = tgtL;
 
     this.headLightR = new THREE.SpotLight(0xf6f8ff, 0, 90, Math.PI * 0.24, 0.55, 1.35);
     this.headLightR.position.set(-0.65, 0.68, 2.25);
     const tgtR = new THREE.Object3D();
     tgtR.position.set(-0.45, 0.15, 24);
-    this.chassisGroup.add(this.headLightR, tgtR);
+    this.bodyShellGroup.add(this.headLightR, tgtR);
     this.headLightR.target = tgtR;
 
     this.buildShadowProxyAndAO();
@@ -220,13 +230,13 @@ export class CarModel {
     lowerBody.position.set(0, 0.54, 0.01);
     lowerBody.castShadow = true;
     lowerBody.receiveShadow = false;
-    this.chassisGroup.add(lowerBody);
+    this.bodyShellGroup.add(lowerBody);
 
     const cabinMesh = new THREE.Mesh(new THREE.BoxGeometry(1.44, 0.52, 2.38), shadowMat);
     cabinMesh.position.set(0, 1.06, -0.14);
     cabinMesh.castShadow = true;
     cabinMesh.receiveShadow = false;
-    this.chassisGroup.add(cabinMesh);
+    this.bodyShellGroup.add(cabinMesh);
 
     const wheelGeo = new THREE.CylinderGeometry(0.335, 0.335, 0.26, 12);
     wheelGeo.rotateZ(Math.PI / 2);
@@ -940,9 +950,17 @@ export class CarModel {
     reversing: boolean,
     dt = 0.016,
     speedKmh = 0,
-    brakeInput = 0
+    brakeInput = 0,
+    chassisPitchRad = 0,
+    chassisRollRad = 0,
+    chassisHeaveM = 0
   ): void {
-    // 1) Independent 4-wheel vertical suspension articulation
+    // 0) Sprung-mass body attitude: launch squat, gear-shift nod, brake dive, stop rebound, cornering roll, bump heave
+    this.bodyPivotGroup.position.y = 0.44 + chassisHeaveM;
+    this.bodyPivotGroup.rotation.x = chassisPitchRad;
+    this.bodyPivotGroup.rotation.z = chassisRollRad;
+
+    // 1) Independent 4-wheel vertical suspension articulation (wheels stay 100% locked to road contact!)
     this.wheels.fl.suspensionGroup.position.y = this.wheels.fl.restLocalPos.y + wheelSuspOffsetY[0];
     this.wheels.fr.suspensionGroup.position.y = this.wheels.fr.restLocalPos.y + wheelSuspOffsetY[1];
     this.wheels.rl.suspensionGroup.position.y = this.wheels.rl.restLocalPos.y + wheelSuspOffsetY[2];

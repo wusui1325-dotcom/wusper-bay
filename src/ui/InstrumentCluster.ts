@@ -15,8 +15,10 @@ export class InstrumentCluster {
   private readonly driftAngleEl: HTMLElement;
   private readonly driftDistEl: HTMLElement;
   private readonly n2oBtnFill: HTMLElement;
+  private readonly n2oBtnRing: SVGCircleElement | null;
   private readonly n2oBtnPct: HTMLElement;
   private readonly n2oBtn: HTMLElement;
+  private readonly n2oRingCircumference = 2 * Math.PI * 29;
 
   constructor() {
     this.canvas = document.getElementById('cluster-canvas') as HTMLCanvasElement;
@@ -30,8 +32,12 @@ export class InstrumentCluster {
     this.driftAngleEl = document.getElementById('drift-angle-val')!;
     this.driftDistEl = document.getElementById('drift-dist-val')!;
     this.n2oBtnFill = document.getElementById('n2o-btn-fill')!;
+    this.n2oBtnRing = document.getElementById('n2o-btn-ring') as SVGCircleElement | null;
     this.n2oBtnPct = document.getElementById('n2o-btn-pct')!;
     this.n2oBtn = document.getElementById('btn-nitrous')!;
+    if (this.n2oBtnRing) {
+      this.n2oBtnRing.style.strokeDasharray = `${this.n2oRingCircumference.toFixed(2)}`;
+    }
   }
 
   public render(t: VehicleTelemetry, fps: number): void {
@@ -165,14 +171,18 @@ export class InstrumentCluster {
     ctx.fillText(`${fps} FPS`, W - 9, 41);
 
     // =========================================================================
-    // 3) SYNC N2O BUTTON & LIVE DRIFT BANNER
+    // 3) SYNC N2O PUSH-TO-PASS RING & LIVE DRIFT BANNER
     // =========================================================================
+    const n2oFrac = Math.max(0, Math.min(1, t.nitrousLevel / 100));
     const n2oPct = Math.round(t.nitrousLevel);
     this.n2oBtnFill.style.height = `${n2oPct}%`;
+    if (this.n2oBtnRing) {
+      this.n2oBtnRing.style.strokeDashoffset = `${(this.n2oRingCircumference * (1 - n2oFrac)).toFixed(2)}`;
+    }
     this.n2oBtnPct.textContent = `${n2oPct}%`;
     this.n2oBtn.classList.toggle('n2o-active', t.nitrousActive);
 
-    const showDrift = t.isDrifting && t.driftAngleDeg >= 12;
+    const showDrift = t.isDrifting && t.driftAngleDeg >= 9.5;
     this.driftBanner.classList.toggle('visible', showDrift);
     if (showDrift) {
       this.driftAngleEl.textContent = `${Math.round(t.driftAngleDeg)}°`;

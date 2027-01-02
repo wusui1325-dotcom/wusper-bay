@@ -253,16 +253,18 @@ export class CameraRig {
         ? carHeading + Math.PI * 0.78 + this.orbitYawOffset
         : this.smoothYaw + this.orbitYawOffset;
 
+    // Subtle elastic longitudinal G-force camera lag (pulls slightly back on hard launch/N2O, tightens on hard brake!)
+    const longElasticDist = THREE.MathUtils.clamp(telem.longG * 0.26, -0.34, 0.42);
     const dist =
       mode === 'orbit'
         ? 6.5
         : mode === 'drift'
-          ? 6.1 + speedRatio * 1.1 + (telem.nitrousActive ? 0.55 : 0)
-          : 5.8 + speedRatio * 1.2 + (telem.nitrousActive ? 0.60 : 0);
+          ? 6.1 + speedRatio * 1.1 + (telem.nitrousActive ? 0.55 : 0) + longElasticDist
+          : 5.8 + speedRatio * 1.2 + (telem.nitrousActive ? 0.60 : 0) + longElasticDist;
 
     const elev = mode === 'orbit' ? this.orbitPitch : Math.max(0.09, this.orbitPitch);
     const horizDist = dist * Math.cos(elev);
-    const vertDist = Math.max(0.75, 1.32 + dist * Math.sin(elev));
+    const vertDist = Math.max(0.75, 1.32 + dist * Math.sin(elev) - telem.chassisPitchRad * 1.35);
 
     const groundY = vehicle.renderPos.y - vehicle.cgOffsetY;
     this.desiredPos.set(
@@ -275,7 +277,7 @@ export class CameraRig {
     this.fwd.set(Math.sin(carHeading), 0, Math.cos(carHeading));
     this.desiredLook.set(
       vehicle.renderPos.x + this.fwd.x * lookAhead,
-      groundY + (mode === 'orbit' ? 0.78 : 1.02),
+      groundY + (mode === 'orbit' ? 0.78 : 1.02 - telem.chassisPitchRad * 0.9),
       vehicle.renderPos.z + this.fwd.z * lookAhead
     );
 
